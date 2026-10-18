@@ -19,4 +19,6 @@ mediapipe==0.10.18
 tomesd==0.1.3
 mcp==1.12.0
 fastapi-mcp==0.4.0
+uvicorn
+python-multipart
 hf_xet

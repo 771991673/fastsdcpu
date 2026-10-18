@@ -1,0 +1,37 @@
+# FLUX.2-klein-4B OpenVINO image API (OpenAI-compatible).
+# Needs about 8 GB of RAM. The first start downloads the model into hf_cache.
+services:
+  flux-api:
+    build: .
+    image: fastsdcpu-flux-api
+    container_name: fastsdcpu-flux-api
+    ports:
+      - "${FLUX_API_PORT:-8000}:8000"
+    environment:
+      DEVICE: ${DEVICE:-CPU}
+      HF_HOME: /data/huggingface
+      HUGGINGFACE_HUB_CACHE: /data/huggingface/hub
+      TRANSFORMERS_CACHE: /data/huggingface/transformers
+      HF_DATASETS_CACHE: /data/huggingface/datasets
+      HF_TOKEN: ${HF_TOKEN:-}
+      API_KEY: ${API_KEY:-}
+      FLUX_MODEL_ID: ${FLUX_MODEL_ID:-rupeshs/flux2-klein-4b-int4-ov}
+      FLUX_STEPS: ${FLUX_STEPS:-4}
+      FLUX_WARMUP: ${FLUX_WARMUP:-1}
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - hf_cache:/data/huggingface
+      - flux_results:/app/results
+    shm_size: "2gb"
+    restart: unless-stopped
+    command: ["python", "src/app.py", "--openai-api", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+volumes:
+  hf_cache:
+  flux_results:

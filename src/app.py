@@ -50,6 +50,11 @@ group.add_argument(
     help="Start Web API server",
 )
 group.add_argument(
+    "--openai-api",
+    action="store_true",
+    help="Start OpenAI-compatible FLUX.2-klein image API",
+)
+group.add_argument(
     "-m",
     "--mcp",
     action="store_true",
@@ -332,6 +337,10 @@ elif args.api:
     from backend.api.web import start_web_server
 
     start_web_server(args.port)
+elif args.openai_api:
+    from backend.api.openai_images import start_openai_server
+
+    start_openai_server(args.port)
 elif args.mcp:
     from backend.api.mcp_server import start_mcp_server
 

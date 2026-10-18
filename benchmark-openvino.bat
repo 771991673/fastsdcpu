@@ -2,8 +2,9 @@
 setlocal
 
 set "PYTHON_COMMAND=python"
+if exist "%~dp0env\Scripts\python.exe" set "PYTHON_COMMAND=%~dp0env\Scripts\python.exe"
 
-call python --version > nul 2>&1
+call "%PYTHON_COMMAND%" --version > nul 2>&1
 if %errorlevel% equ 0 (
     echo Python command check :OK
 ) else (

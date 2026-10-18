@@ -46,6 +46,7 @@ The following interfaces are available :
 - [Android + Termux](#android)
 - [Raspberry Pi 4](#raspberry)
 - [API&nbsp;Support](#apisupport)
+- [OpenAI-compatible FLUX API](#openai-flux-api)
 - [GGUF support (Flux)](#gguf-support)
 - [AI PC Support - OpenVINO](#ai-pc-support)
 - [MCP Server Support](#mcpsupport)
@@ -596,6 +597,187 @@ To generate an image a minimal request `POST /api/generate` with body :
     "prompt": "a cute cat",
     "use_openvino": true
 }
+```
+
+bash:
+
+```bash
+curl http://localhost:8000/api/generate \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"a cute cat","use_openvino":true}'
+```
+
+PowerShell. `curl.exe -d` drops the quotes inside the JSON, so use `Invoke-RestMethod`:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/api/generate `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body '{"prompt":"a cute cat","use_openvino":true}'
+```
+
+<a id="openai-flux-api"></a>
+
+## OpenAI-compatible FLUX.2-klein API
+
+Image generation, editing, photo restoration, and colorization using FLUX.2-klein-4B (OpenVINO). Inference steps are 2, 3, or 4. Interactive docs are at <http://localhost:8000/docs>.
+
+Start the server with `python src/app.py --openai-api`, or double-click `setup-flux-api.bat` (Windows) / run `./setup-flux-api.sh` (Linux). If Docker is installed, the setup script starts the Compose service. Otherwise it uses the local Python environment.
+
+In PowerShell, a JSON `-d` argument passed to `curl.exe` loses its double quotes, and the API answers `JSON decode error`. JSON examples below use `Invoke-RestMethod`. File uploads still use `curl.exe`. If `API_KEY` is set in `.env.flux`, add `-Headers @{ Authorization = "Bearer YOUR_KEY" }` to `Invoke-RestMethod`, or `-H "Authorization: Bearer YOUR_KEY"` to `curl.exe`.
+
+`dall-e-2`, `dall-e-3`, and `gpt-image-1` are accepted as model names and run on `rupeshs/flux2-klein-4b-int4-ov`. Omit `steps` and set `quality` instead if you prefer: `standard` or `low` is 2 steps, `medium` is 3, `hd` or `high` is 4.
+
+### Health and models
+
+bash:
+
+```bash
+curl http://localhost:8000/health
+curl http://localhost:8000/v1/models
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/health
+Invoke-RestMethod http://localhost:8000/v1/models
+```
+
+### Text to image
+
+`POST /v1/images/generations`
+
+bash:
+
+```bash
+curl http://localhost:8000/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{"model":"flux.2-klein-4b","prompt":"a red fox in snow","n":1,"size":"1024x1024","steps":4}'
+```
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/v1/images/generations `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body '{"model":"flux.2-klein-4b","prompt":"a red fox in snow","n":1,"size":"1024x1024","steps":4}'
+```
+
+`curl.exe` works in PowerShell only when parsing is stopped with `--%`, so the quotes stay in the JSON:
+
+```powershell
+curl.exe --% http://localhost:8000/v1/images/generations -H "Content-Type: application/json" -d "{\"model\":\"flux.2-klein-4b\",\"prompt\":\"a red fox in snow\",\"n\":1,\"size\":\"1024x1024\",\"steps\":4}"
+```
+
+The response field `data[0].b64_json` is a PNG. `response_format` can be `b64_json` (default) or `url`.
+
+### Image edit
+
+`POST /v1/images/edits` accepts a file upload or a JSON body with a base64 `image`.
+
+bash:
+
+```bash
+curl http://localhost:8000/v1/images/edits \
+  -F "image=@photo.jpg" \
+  -F "prompt=turn the sky into a golden sunset" \
+  -F "model=flux.2-klein-4b" \
+  -F "steps=4" \
+  -F "size=1024x1024"
+```
+
+PowerShell:
+
+```powershell
+curl.exe http://localhost:8000/v1/images/edits `
+  -F "image=@photo.jpg" `
+  -F "prompt=turn the sky into a golden sunset" `
+  -F "model=flux.2-klein-4b" `
+  -F "steps=4" `
+  -F "size=1024x1024"
+```
+
+`task` can be `edit` (default), `restore`, `colorize`, `restore_and_colorize`, or `enhance`.
+
+bash:
+
+```bash
+curl http://localhost:8000/v1/images/edits \
+  -F "image=@old-photo.jpg" \
+  -F "task=restore" \
+  -F "steps=4"
+```
+
+PowerShell:
+
+```powershell
+curl.exe http://localhost:8000/v1/images/edits `
+  -F "image=@old-photo.jpg" `
+  -F "task=restore" `
+  -F "steps=4"
+```
+
+### Photo restoration
+
+`POST /v1/images/restorations` uses the restore-old-photo preset. An optional `prompt` is appended to that preset.
+
+bash:
+
+```bash
+curl http://localhost:8000/v1/images/restorations \
+  -F "image=@old-photo.jpg" \
+  -F "steps=4"
+```
+
+PowerShell:
+
+```powershell
+curl.exe http://localhost:8000/v1/images/restorations `
+  -F "image=@old-photo.jpg" `
+  -F "steps=4"
+```
+
+### Colorization
+
+`POST /v1/images/colorizations` restores the photo and adds color. Steps are 2 to 4.
+
+bash:
+
+```bash
+curl http://localhost:8000/v1/images/colorizations \
+  -F "image=@old-photo.jpg" \
+  -F "steps=3"
+```
+
+PowerShell:
+
+```powershell
+curl.exe http://localhost:8000/v1/images/colorizations `
+  -F "image=@old-photo.jpg" `
+  -F "steps=3"
+```
+
+### Save the PNG
+
+bash:
+
+```bash
+curl http://localhost:8000/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{"model":"flux.2-klein-4b","prompt":"a red fox in snow","size":"1024x1024","steps":4}' \
+  | python -c "import sys,json,base64; open('fox.png','wb').write(base64.b64decode(json.load(sys.stdin)['data'][0]['b64_json']))"
+```
+
+PowerShell:
+
+```powershell
+$json = Invoke-RestMethod http://localhost:8000/v1/images/generations `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body '{"model":"flux.2-klein-4b","prompt":"a red fox in snow","size":"1024x1024","steps":4}'
+[IO.File]::WriteAllBytes("$pwd\fox.png", [Convert]::FromBase64String($json.data[0].b64_json))
 ```
 
 <a id="gguf-support"></a>
