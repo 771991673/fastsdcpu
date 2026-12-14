@@ -187,7 +187,7 @@ class MainWindow(QMainWindow):
         self.use_seed = False
 
     def create_settings_tab(self):
-        self.lcm_model_label = QLabel("Latent Consistency Model:")
+        self.lcm_model_label = QLabel("Diffusion Model (LCM / SANA):")
         # self.lcm_model = QLineEdit(LCM_DEFAULT_MODEL)
         self.lcm_model = QComboBox(self)
         self.lcm_model.addItems(self.config.lcm_models)

@@ -1,4 +1,11 @@
-"""OpenAI-compatible image API for FLUX.2-klein-4B (OpenVINO).
+"""OpenAI-compatible image API for SANA (PyTorch) and FLUX.2-klein (OpenVINO).
+
+The backend is selected with environment variables:
+
+- ``SANA_MODEL_ID`` (or ``IMAGE_API_MODEL`` containing "sana") serves a SANA
+  checkpoint through PyTorch on CPU, CUDA, or Apple MPS.
+- Otherwise the FLUX.2-klein OpenVINO backend is used, which keeps the
+  existing ``--openai-api`` behaviour.
 
 Endpoints follow the OpenAI Images API:
 
@@ -8,10 +15,10 @@ Endpoints follow the OpenAI Images API:
 
 Photo restoration and colorization use the same response shape. They are
 available as ``task`` on the edits endpoint and as dedicated routes.
-Inference steps are limited to 2, 3, or 4.
 """
 
 import os
+import socket
 import threading
 import uuid
 from base64 import b64decode
@@ -38,19 +45,52 @@ from models.settings import Settings
 from backend.models.lcmdiffusion_setting import DiffusionTask, LCMDiffusionSetting
 from paths import FastStableDiffusionPaths
 
-MODEL_ID = "flux.2-klein-4b"
-HUB_MODEL_ID = os.environ.get("FLUX_MODEL_ID", "rupeshs/flux2-klein-4b-int4-ov")
-MODEL_ALIASES = {
-    MODEL_ID,
-    "flux2-klein-4b",
-    "flux.2-klein-4b-int4",
-    HUB_MODEL_ID,
-    "dall-e-2",
-    "dall-e-3",
-    "gpt-image-1",
-}
-MIN_STEPS = 2
-MAX_STEPS = 4
+_requested_model = os.environ.get("IMAGE_API_MODEL", "").strip()
+SANA_MODEL_ID = os.environ.get("SANA_MODEL_ID", "").strip()
+USE_SANA = bool(SANA_MODEL_ID) or "sana" in _requested_model.lower()
+BACKEND_NAME = "SANA" if USE_SANA else "FLUX.2-klein"
+
+if USE_SANA:
+    HUB_MODEL_ID = (
+        SANA_MODEL_ID
+        or _requested_model
+        or "Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers"
+    )
+    MODEL_ID = os.environ.get("IMAGE_API_MODEL_NAME", "sana-sprint")
+    MIN_STEPS = 1
+    MAX_STEPS = max(MIN_STEPS, int(os.environ.get("SANA_MAX_STEPS", "8")))
+    DEFAULT_STEPS = max(
+        MIN_STEPS, min(MAX_STEPS, int(os.environ.get("SANA_STEPS", "2")))
+    )
+    DEFAULT_GUIDANCE_SCALE = float(os.environ.get("SANA_GUIDANCE_SCALE", "4.5"))
+    MODEL_ALIASES = {
+        MODEL_ID,
+        HUB_MODEL_ID,
+        "sana",
+        "sana-sprint",
+        "sana-sprint-0.6b",
+        "sana-sprint-1.6b",
+    }
+else:
+    HUB_MODEL_ID = (
+        _requested_model
+        or os.environ.get("FLUX_MODEL_ID", "rupeshs/flux2-klein-4b-int4-ov")
+    )
+    MODEL_ID = os.environ.get("IMAGE_API_MODEL_NAME", "flux.2-klein-4b")
+    MIN_STEPS = 2
+    MAX_STEPS = 4
+    DEFAULT_STEPS = max(
+        MIN_STEPS, min(MAX_STEPS, int(os.environ.get("FLUX_STEPS", "4")))
+    )
+    DEFAULT_GUIDANCE_SCALE = 1.0
+    MODEL_ALIASES = {
+        MODEL_ID,
+        "flux2-klein-4b",
+        "flux.2-klein-4b-int4",
+        HUB_MODEL_ID,
+    }
+
+MODEL_ALIASES |= {"dall-e-2", "dall-e-3", "gpt-image-1"}
 MAX_IMAGES = 4
 MIN_SIDE = 256
 MAX_SIDE = 1024
@@ -89,8 +129,8 @@ def _warmup() -> None:
             prompt="warmup",
             width=512,
             height=512,
-            steps=MIN_STEPS,
-            guidance_scale=1.0,
+            steps=DEFAULT_STEPS,
+            guidance_scale=DEFAULT_GUIDANCE_SCALE,
             seed=0,
             count=1,
             init_image=None,
@@ -98,25 +138,26 @@ def _warmup() -> None:
         )
         _model_loaded = True
         _load_error = ""
-        print("FLUX.2-klein pipeline is ready")
+        print(f"{BACKEND_NAME} pipeline is ready")
     except Exception as exc:
         _load_error = str(exc)
-        print(f"FLUX.2-klein warmup failed: {exc}")
+        print(f"{BACKEND_NAME} warmup failed: {exc}")
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _clear_empty_tokens()
-    if os.environ.get("FLUX_WARMUP", "1") != "0":
-        threading.Thread(target=_warmup, name="flux-warmup", daemon=True).start()
+    warmup = os.environ.get("SANA_WARMUP" if USE_SANA else "FLUX_WARMUP", "1")
+    if warmup != "0":
+        threading.Thread(target=_warmup, name="image-api-warmup", daemon=True).start()
     yield
 
 
 app = FastAPI(
-    title="FastSD CPU FLUX.2-klein",
+    title=f"FastSD CPU {BACKEND_NAME}",
     description=(
-        "OpenAI-compatible image generation, editing, photo restoration, "
-        "and colorization with FLUX.2-klein-4B OpenVINO (2 to 4 steps)."
+        "OpenAI-compatible image generation and editing with "
+        f"{BACKEND_NAME} ({MIN_STEPS} to {MAX_STEPS} steps)."
     ),
     version=APP_VERSION,
     lifespan=_lifespan,
@@ -202,16 +243,17 @@ def _resolve_steps(steps: Optional[int], quality: Optional[str]) -> int:
             )
         return steps
     quality_name = (quality or "").strip().lower()
+
+    def clamp(value: int) -> int:
+        return max(MIN_STEPS, min(MAX_STEPS, value))
+
     if quality_name in ("standard", "low"):
-        return 2
+        return clamp(2)
     if quality_name == "medium":
-        return 3
+        return clamp(3)
     if quality_name in ("hd", "high", "auto"):
-        return 4
-    default = int(os.environ.get("FLUX_STEPS", "4"))
-    if default < MIN_STEPS or default > MAX_STEPS:
-        return 4
-    return default
+        return clamp(4)
+    return clamp(DEFAULT_STEPS)
 
 
 def _parse_size(size: str) -> tuple[int, int]:
@@ -276,13 +318,19 @@ def _generate_images(
     with _generation_lock:
         for index in range(count):
             setting = LCMDiffusionSetting()
-            setting.use_openvino = True
+            if USE_SANA:
+                # SANA runs on PyTorch (CPU, CUDA, or MPS), so it is not an
+                # OpenVINO pipeline.
+                setting.use_openvino = False
+                setting.lcm_model_id = HUB_MODEL_ID
+            else:
+                setting.use_openvino = True
+                setting.openvino_lcm_model_id = HUB_MODEL_ID
             setting.use_lcm_lora = False
             setting.use_gguf_model = False
             setting.use_tiny_auto_encoder = False
             setting.use_safety_checker = False
             setting.negative_prompt = ""
-            setting.openvino_lcm_model_id = HUB_MODEL_ID
             setting.prompt = prompt
             setting.inference_steps = steps
             setting.guidance_scale = guidance_scale
@@ -344,7 +392,7 @@ class ImageGenerationRequest(BaseModel):
     style: Optional[str] = None
     user: Optional[str] = None
     steps: Optional[int] = None
-    guidance_scale: float = 1.0
+    guidance_scale: float = DEFAULT_GUIDANCE_SCALE
     seed: Optional[int] = None
 
 
@@ -386,11 +434,13 @@ def _run_generation(
     except ValueError as exc:
         return _error(400, str(exc))
 
-    diffusion_task = (
-        DiffusionTask.text_to_image.value
-        if init_image is None
-        else DiffusionTask.edit_image.value
-    )
+    if init_image is None:
+        diffusion_task = DiffusionTask.text_to_image.value
+    elif USE_SANA:
+        # SANA Sprint uses the image to image pipeline for edit requests.
+        diffusion_task = DiffusionTask.image_to_image.value
+    else:
+        diffusion_task = DiffusionTask.edit_image.value
     try:
         images = _generate_images(
             prompt=final_prompt,
@@ -434,9 +484,7 @@ async def _read_edit_request(request: Request) -> dict:
         if not isinstance(image_value, str) or not image_value:
             raise ValueError("image is required")
         if body.get("mask"):
-            raise ValueError(
-                "mask is not supported; FLUX.2-klein edits from the prompt"
-            )
+            raise ValueError("mask is not supported; edits are prompt based")
         return {
             "image": _image_from_base64(image_value),
             "prompt": body.get("prompt") or "",
@@ -446,7 +494,9 @@ async def _read_edit_request(request: Request) -> dict:
             "response_format": body.get("response_format") or "b64_json",
             "quality": body.get("quality"),
             "steps": _optional_int(body.get("steps")),
-            "guidance_scale": float(body.get("guidance_scale") or 1.0),
+            "guidance_scale": _optional_float(
+                body.get("guidance_scale"), DEFAULT_GUIDANCE_SCALE
+            ),
             "seed": _optional_int(body.get("seed")),
             "task": body.get("task") or "edit",
         }
@@ -465,7 +515,7 @@ async def _read_edit_request(request: Request) -> dict:
     else:
         raise ValueError("image is required")
     if form.get("mask"):
-        raise ValueError("mask is not supported; FLUX.2-klein edits from the prompt")
+        raise ValueError("mask is not supported; edits are prompt based")
     return {
         "image": image,
         "prompt": str(form.get("prompt") or ""),
@@ -475,7 +525,9 @@ async def _read_edit_request(request: Request) -> dict:
         "response_format": str(form.get("response_format") or "b64_json"),
         "quality": form.get("quality"),
         "steps": _optional_int(form.get("steps")),
-        "guidance_scale": _optional_float(form.get("guidance_scale"), 1.0),
+        "guidance_scale": _optional_float(
+            form.get("guidance_scale"), DEFAULT_GUIDANCE_SCALE
+        ),
         "seed": _optional_int(form.get("seed")),
         "task": str(form.get("task") or "edit"),
     }
@@ -483,22 +535,28 @@ async def _read_edit_request(request: Request) -> dict:
 
 @app.get("/health")
 async def health():
-    return {
+    payload = {
         "status": "ok",
+        "backend": "sana" if USE_SANA else "flux",
         "model": MODEL_ID,
-        "openvino_model": HUB_MODEL_ID,
+        "hub_model": HUB_MODEL_ID,
         "device": DEVICE,
         "model_loaded": _model_loaded,
         "error": _load_error,
         "steps": [MIN_STEPS, MAX_STEPS],
+        "default_steps": DEFAULT_STEPS,
+        "default_guidance_scale": DEFAULT_GUIDANCE_SCALE,
         "tasks": list(TASK_PROMPTS),
     }
+    if not USE_SANA:
+        payload["openvino_model"] = HUB_MODEL_ID
+    return payload
 
 
 @app.get("/")
 async def root():
     return {
-        "message": "FastSD CPU FLUX.2-klein OpenAI-compatible image API",
+        "message": f"FastSD CPU {BACKEND_NAME} OpenAI-compatible image API",
         "docs": "/docs",
         "models": "/v1/models",
         "generations": "/v1/images/generations",
@@ -518,13 +576,7 @@ async def list_models():
             "created": created,
             "owned_by": "fastsdcpu",
         }
-        for model_id in (
-            MODEL_ID,
-            HUB_MODEL_ID,
-            "dall-e-2",
-            "dall-e-3",
-            "gpt-image-1",
-        )
+        for model_id in sorted(MODEL_ALIASES)
     ]
     return {"object": "list", "data": data}
 
@@ -606,9 +658,34 @@ async def colorizations(request: Request):
     return await _edits(request, task_override="colorize")
 
 
+def _network_urls(port: int) -> list[str]:
+    """Return LAN URLs that other devices on the same network can open."""
+    addresses: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(
+            socket.gethostname(), None, socket.AF_INET
+        ):
+            addresses.add(info[4][0])
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("8.8.8.8", 80))
+            addresses.add(probe.getsockname()[0])
+    except OSError:
+        pass
+    return [
+        f"http://{address}:{port}"
+        for address in sorted(addresses)
+        if address and not address.startswith("127.")
+    ]
+
+
 def start_openai_server(port: int = 8000):
     print(
-        "Starting OpenAI-compatible FLUX.2-klein API "
+        f"Starting OpenAI-compatible {BACKEND_NAME} API "
         f"on http://0.0.0.0:{port} (model {HUB_MODEL_ID}, device {DEVICE})"
     )
+    for url in _network_urls(port):
+        print(f"Same-network access: {url}/docs")
     uvicorn.run(app, host="0.0.0.0", port=port)

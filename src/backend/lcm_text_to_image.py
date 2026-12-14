@@ -29,6 +29,10 @@ from backend.pipelines.lcm import (
     load_taesd,
 )
 from backend.pipelines.lcm_lora import get_lcm_lora_pipeline
+from backend.pipelines.sana import (
+    is_sana_model as is_sana_model_id,
+    is_sana_sprint_model as is_sana_sprint_model_id,
+)
 from constants import DEVICE, GGUF_THREADS
 from diffusers import LCMScheduler
 from image_ops import resize_pil_image
@@ -62,6 +66,9 @@ class LCMTextToImage:
         self.controlnet_pipeline = None
         self.controlnet_img2img_pipeline = None
         self.use_openvino = False
+        self.use_lcm_lora = False
+        self.use_gguf_model = False
+        self.model_id = None
         self.device = ""
         self.previous_model_id = None
         self.previous_use_tae_sd = False
@@ -171,8 +178,33 @@ class LCMTextToImage:
         if not self._is_valid_mode(modes):
             raise ValueError("Invalid mode,delete configs/settings.yaml and retry!")
 
+    def _get_current_model_id(self) -> str:
+        if self.use_openvino:
+            return self.ov_model_id
+        return self.model_id
+
     def _is_sana_model(self) -> bool:
-        return "sana" in self.ov_model_id.lower()
+        if self.use_lcm_lora or self.use_gguf_model:
+            return False
+        return is_sana_model_id(self._get_current_model_id())
+
+    def _is_sana_sprint_pipeline(self, pipeline: Any) -> bool:
+        return pipeline is not None and pipeline.__class__.__name__ in (
+            "SanaSprintPipeline",
+            "SanaSprintImg2ImgPipeline",
+            "OVSanaSprintPipeline",
+        )
+
+    def _get_sana_timestep_kwargs(self, pipeline: Any, num_inference_steps: int):
+        # SanaSprintPipeline only uses the intermediate timestep for the
+        # default two step inference; passing None allows 1 step (and other
+        # step counts) without a ValueError.
+        if (
+            self._is_sana_sprint_pipeline(pipeline)
+            and num_inference_steps != 2
+        ):
+            return {"intermediate_timesteps": None}
+        return {}
 
     def _is_flux_klein_model(self) -> bool:
         return "flux2-klein" in self.ov_model_id.lower()
@@ -217,6 +249,21 @@ class LCMTextToImage:
                 "Image to image generation is not supported with Flux2 Klein model in OpenVINO mode."
             )
 
+        if self._is_sana_model():
+            controlnet = lcm_diffusion_setting.controlnet
+            if controlnet is not None and getattr(controlnet, "enabled", False):
+                raise ValueError(
+                    "ControlNet is not supported with SANA models."
+                )
+            if (
+                lcm_diffusion_setting.diffusion_task
+                == DiffusionTask.image_to_image.value
+                and not is_sana_sprint_model_id(self._get_current_model_id())
+            ):
+                raise ValueError(
+                    "Image to image generation is only supported with SANA Sprint models."
+                )
+
     def init(
         self,
         device: str = "cpu",
@@ -224,10 +271,13 @@ class LCMTextToImage:
     ) -> None:
         # Mode validation either LCM LoRA or OpenVINO or GGUF
         self.ov_model_id = lcm_diffusion_setting.openvino_lcm_model_id
+        self.model_id = lcm_diffusion_setting.lcm_model_id
+        self.use_openvino = lcm_diffusion_setting.use_openvino
+        self.use_lcm_lora = lcm_diffusion_setting.use_lcm_lora
+        self.use_gguf_model = lcm_diffusion_setting.use_gguf_model
         self._do_validations(lcm_diffusion_setting)
 
         self.device = device
-        self.use_openvino = lcm_diffusion_setting.use_openvino
         model_id = lcm_diffusion_setting.lcm_model_id
         use_local_model = lcm_diffusion_setting.use_offline_model
         use_tiny_auto_encoder = lcm_diffusion_setting.use_tiny_auto_encoder
@@ -401,6 +451,8 @@ class LCMTextToImage:
                 else:
                     print(f"***** Init LCM Model pipeline - {model_id} *****")
                     extra_args = {}
+                    if self._is_sana_model():
+                        extra_args["torch_dtype"] = self.torch_data_type
                     self.pipeline = get_lcm_model_pipeline(
                         model_id,
                         use_local_model,
@@ -423,19 +475,26 @@ class LCMTextToImage:
                 )
                 self.img_to_img_pipeline = self.img2img_pipeline
 
-                if tomesd and token_merging > 0.001:
+                if (
+                    tomesd
+                    and token_merging > 0.001
+                    and not self._is_sana_model()
+                ):
                     print(f"***** Token Merging: {token_merging} *****")
                     tomesd.apply_patch(self.pipeline, ratio=token_merging)
                     tomesd.apply_patch(self.img_to_img_pipeline, ratio=token_merging)
 
             if use_tiny_auto_encoder:
-                if self.use_openvino and is_openvino_device():
-                    if not self._is_sana_model():
-                        print("Using Tiny AutoEncoder (OpenVINO)")
-                        ov_load_tiny_autoencoder(
-                            self.pipeline,
-                            use_local_model,
-                        )
+                if self._is_sana_model():
+                    print(
+                        "Tiny AutoEncoder is not supported for SANA models, ignoring"
+                    )
+                elif self.use_openvino and is_openvino_device():
+                    print("Using Tiny AutoEncoder (OpenVINO)")
+                    ov_load_tiny_autoencoder(
+                        self.pipeline,
+                        use_local_model,
+                    )
                 else:
                     print("Using Tiny Auto Encoder")
                     load_taesd(
@@ -604,7 +663,10 @@ class LCMTextToImage:
         elif lcm_diffusion_setting.use_gguf_model:
             return self._generate_images_gguf(lcm_diffusion_setting)
 
-        if lcm_diffusion_setting.clip_skip > 1:
+        if (
+            lcm_diffusion_setting.clip_skip > 1
+            and not self._is_sana_model()
+        ):
             # We follow the convention that "CLIP Skip == 2" means "skip
             # the last layer", so "CLIP Skip == 1" means "no skipping"
             pipeline_extra_args["clip_skip"] = lcm_diffusion_setting.clip_skip - 1
@@ -620,6 +682,7 @@ class LCMTextToImage:
         if (
             not lcm_diffusion_setting.use_lcm_lora
             and not lcm_diffusion_setting.use_openvino
+            and not self._is_sana_model()
             and lcm_diffusion_setting.guidance_scale != 1.0
         ):
             print("Not using LCM-LoRA so setting guidance_scale 1.0")
@@ -632,6 +695,10 @@ class LCMTextToImage:
                 == DiffusionTask.text_to_image.value
             ):
                 if self._is_sana_model():
+                    sana_timestep_kwargs = self._get_sana_timestep_kwargs(
+                        self.pipeline,
+                        lcm_diffusion_setting.inference_steps,
+                    )
                     result_images = self.pipeline(
                         prompt=lcm_diffusion_setting.prompt,
                         num_inference_steps=lcm_diffusion_setting.inference_steps,
@@ -639,6 +706,7 @@ class LCMTextToImage:
                         width=lcm_diffusion_setting.image_width,
                         height=lcm_diffusion_setting.image_height,
                         num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                        **sana_timestep_kwargs,
                     ).images
                 elif self._is_flux_klein_model():
                     result_images = self.pipeline(
@@ -686,37 +754,94 @@ class LCMTextToImage:
                 == DiffusionTask.text_to_image.value
             ):
                 print(f"Using {self.pipeline.__class__.__name__}")
-                result_images = self.pipeline(
-                    prompt=lcm_diffusion_setting.prompt,
-                    negative_prompt=lcm_diffusion_setting.negative_prompt,
-                    num_inference_steps=lcm_diffusion_setting.inference_steps,
-                    guidance_scale=guidance_scale,
-                    width=lcm_diffusion_setting.image_width,
-                    height=lcm_diffusion_setting.image_height,
-                    num_images_per_prompt=lcm_diffusion_setting.number_of_images,
-                    timesteps=self._get_timesteps(),
-                    **pipeline_extra_args,
-                    **controlnet_args,
-                ).images
+                if self._is_sana_model():
+                    sana_timestep_kwargs = self._get_sana_timestep_kwargs(
+                        self.pipeline,
+                        lcm_diffusion_setting.inference_steps,
+                    )
+                    if self._is_sana_sprint_pipeline(self.pipeline):
+                        if lcm_diffusion_setting.negative_prompt:
+                            print(
+                                "Negative prompt is not supported for SANA "
+                                "Sprint, ignoring"
+                            )
+                        result_images = self.pipeline(
+                            prompt=lcm_diffusion_setting.prompt,
+                            num_inference_steps=lcm_diffusion_setting.inference_steps,
+                            guidance_scale=guidance_scale,
+                            width=lcm_diffusion_setting.image_width,
+                            height=lcm_diffusion_setting.image_height,
+                            num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                            **sana_timestep_kwargs,
+                            **pipeline_extra_args,
+                        ).images
+                    else:
+                        result_images = self.pipeline(
+                            prompt=lcm_diffusion_setting.prompt,
+                            negative_prompt=lcm_diffusion_setting.negative_prompt,
+                            num_inference_steps=lcm_diffusion_setting.inference_steps,
+                            guidance_scale=guidance_scale,
+                            width=lcm_diffusion_setting.image_width,
+                            height=lcm_diffusion_setting.image_height,
+                            num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                            **pipeline_extra_args,
+                        ).images
+                else:
+                    result_images = self.pipeline(
+                        prompt=lcm_diffusion_setting.prompt,
+                        negative_prompt=lcm_diffusion_setting.negative_prompt,
+                        num_inference_steps=lcm_diffusion_setting.inference_steps,
+                        guidance_scale=guidance_scale,
+                        width=lcm_diffusion_setting.image_width,
+                        height=lcm_diffusion_setting.image_height,
+                        num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                        timesteps=self._get_timesteps(),
+                        **pipeline_extra_args,
+                        **controlnet_args,
+                    ).images
 
             elif (
                 lcm_diffusion_setting.diffusion_task
                 == DiffusionTask.image_to_image.value
             ):
                 print(f"Using {self.pipeline.__class__.__name__}")
-                result_images = self.img_to_img_pipeline(
-                    image=lcm_diffusion_setting.init_image,
-                    strength=lcm_diffusion_setting.strength,
-                    prompt=lcm_diffusion_setting.prompt,
-                    negative_prompt=lcm_diffusion_setting.negative_prompt,
-                    num_inference_steps=img_to_img_inference_steps,
-                    guidance_scale=guidance_scale,
-                    width=lcm_diffusion_setting.image_width,
-                    height=lcm_diffusion_setting.image_height,
-                    num_images_per_prompt=lcm_diffusion_setting.number_of_images,
-                    **pipeline_extra_args,
-                    **controlnet_args,
-                ).images
+                if self._is_sana_model():
+                    sana_timestep_kwargs = self._get_sana_timestep_kwargs(
+                        self.img_to_img_pipeline,
+                        img_to_img_inference_steps,
+                    )
+                    if self._is_sana_sprint_pipeline(self.img_to_img_pipeline):
+                        result_images = self.img_to_img_pipeline(
+                            image=lcm_diffusion_setting.init_image,
+                            strength=lcm_diffusion_setting.strength,
+                            prompt=lcm_diffusion_setting.prompt,
+                            num_inference_steps=img_to_img_inference_steps,
+                            guidance_scale=guidance_scale,
+                            width=lcm_diffusion_setting.image_width,
+                            height=lcm_diffusion_setting.image_height,
+                            num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                            **sana_timestep_kwargs,
+                            **pipeline_extra_args,
+                        ).images
+                    else:
+                        raise ValueError(
+                            "Image to image generation is only supported with "
+                            "SANA Sprint models."
+                        )
+                else:
+                    result_images = self.img_to_img_pipeline(
+                        image=lcm_diffusion_setting.init_image,
+                        strength=lcm_diffusion_setting.strength,
+                        prompt=lcm_diffusion_setting.prompt,
+                        negative_prompt=lcm_diffusion_setting.negative_prompt,
+                        num_inference_steps=img_to_img_inference_steps,
+                        guidance_scale=guidance_scale,
+                        width=lcm_diffusion_setting.image_width,
+                        height=lcm_diffusion_setting.image_height,
+                        num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                        **pipeline_extra_args,
+                        **controlnet_args,
+                    ).images
 
         if self.txt2img_pipeline:  # In LCM or LCM-LoRA modes
             self.pipeline = self.txt2img_pipeline

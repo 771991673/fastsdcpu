@@ -47,6 +47,7 @@ The following interfaces are available :
 - [Raspberry Pi 4](#raspberry)
 - [API&nbsp;Support](#apisupport)
 - [OpenAI-compatible FLUX API](#openai-flux-api)
+- [OpenAI-compatible SANA API](#openai-sana-api)
 - [GGUF support (Flux)](#gguf-support)
 - [AI PC Support - OpenVINO](#ai-pc-support)
 - [MCP Server Support](#mcpsupport)
@@ -95,6 +96,7 @@ If we enable Tiny decoder(TAESD) we can save some memory(2GB approx) for example
 - Desktop GUI, web UI and CLI
 - Supports 256,512,768,1024 image sizes
 - Supports Windows,Linux,Mac
+- SANA and SANA Sprint inference on CPU using PyTorch
 - Saves images and diffusion setting used to generate the image
 - Settings to control,steps,guidance and seed
 - Added safety checker setting
@@ -358,11 +360,19 @@ Watch YouTube video :
 
 To use single file [Safetensors](https://huggingface.co/docs/safetensors/en/index) SD 1.5/SDXL models(Civit AI) follow this [YouTube tutorial](https://www.youtube.com/watch?v=zZTfUZnXJVk). Use LCM-LoRA Mode for single file safetensors.
 
-Fast SD supports LCM models and LCM-LoRA models.
+Fast SD supports LCM models, SANA models and LCM-LoRA models.
 
-### LCM Models
+### LCM / SANA Models
 
 These models can be configured in `configs/lcm-models.txt` file.
+
+SANA Sprint models can run on CPU using PyTorch. Select the model in LCM mode
+(for example `Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers`), use
+**2 inference steps** and a guidance scale of about **4.5**. Image to image is
+supported for SANA Sprint models only.
+
+For faster and lower memory inference on Intel CPUs use the OpenVINO int4 model
+`rupeshs/sana-sprint-0.6b-openvino-int4` with **LCM-OpenVINO** mode.
 
 ### OpenVINO models
 
@@ -779,6 +789,73 @@ $json = Invoke-RestMethod http://localhost:8000/v1/images/generations `
   -Body '{"model":"flux.2-klein-4b","prompt":"a red fox in snow","size":"1024x1024","steps":4}'
 [IO.File]::WriteAllBytes("$pwd\fox.png", [Convert]::FromBase64String($json.data[0].b64_json))
 ```
+
+<a id="openai-sana-api"></a>
+
+## OpenAI-compatible SANA API (Windows, Linux, macOS)
+
+A single command installs everything (uv, Python 3.11, PyTorch, and the dependencies) and starts an OpenAI-compatible SANA API on `0.0.0.0:8000`. The model is downloaded on the first image request or warm-up.
+
+Windows - double-click `setup-sana-api.bat`, or run:
+
+```powershell
+.\setup-sana-api.bat
+```
+
+Linux / macOS:
+
+```bash
+chmod +x setup-sana-api.sh
+./setup-sana-api.sh
+```
+
+The setup is idempotent. Later runs reuse `env/` and only start the server. Use `setup-sana-api.bat install` or `./setup-sana-api.sh install` to install without starting.
+
+You can also start the API directly after the environment exists:
+
+```bash
+python src/app.py --sana-api --sana_model_id Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers --port 8000
+```
+
+### Use it from other devices on the same network
+
+The API binds to `0.0.0.0`, and the startup output prints a `Network docs` URL such as `http://192.168.1.20:8000/docs`. Open that URL from a phone or another computer on the same Wi-Fi/LAN.
+
+- Windows - if the page does not load, allow **Python** (or port `8000`) through Windows Defender Firewall for private networks.
+- Linux - open the port if a firewall is enabled, for example `sudo ufw allow 8000/tcp`.
+- macOS - allow incoming connections for Python when prompted.
+
+### Configure it like OpenAI
+
+Base URL: `http://<server-ip>:8000/v1`. The API key can be any value unless `API_KEY` is set.
+
+```bash
+curl http://192.168.1.20:8000/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{"model":"sana-sprint","prompt":"a red fox in snow","size":"1024x1024","steps":2}'
+```
+
+SANA Sprint uses 2 steps by default. `steps` accepts 1 to 8, and `guidance_scale` defaults to 4.5.
+
+| Variable | Default |
+| --- | --- |
+| `SANA_MODEL_ID` | `Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers` |
+| `SANA_API_PORT` | `8000` |
+| `SANA_STEPS` | `2` |
+| `SANA_GUIDANCE_SCALE` | `4.5` |
+| `API_KEY` | empty (no auth) |
+
+For the larger model, set `SANA_MODEL_ID=Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers`.
+
+The setup scripts accept `SANA_MODEL_ID`, `SANA_API_PORT`, `SANA_STEPS`, `SANA_GUIDANCE_SCALE`, `API_KEY`, and `HF_TOKEN` as environment variables.
+
+### Docker (same command on every OS)
+
+```bash
+docker compose -f docker-compose.sana-api.yml up --build -d
+```
+
+Or use `./setup-sana-api.sh docker` / `setup-sana-api.bat docker`. Stop it with `docker compose -f docker-compose.sana-api.yml down`.
 
 <a id="gguf-support"></a>
 

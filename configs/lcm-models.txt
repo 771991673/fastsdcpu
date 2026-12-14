@@ -4,3 +4,5 @@ rupeshs/hyper-sd-sdxl-1-step
 rupeshs/SDXL-Lightning-2steps
 stabilityai/sdxl-turbo
 SimianLuo/LCM_Dreamshaper_v7
+Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers
+Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers

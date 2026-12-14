@@ -8,6 +8,11 @@ from diffusers import (
 )
 import torch
 from backend.tiny_autoencoder import get_tiny_autoencoder_repo_id
+from backend.pipelines.sana import (
+    get_sana_image_to_image_pipeline,
+    get_sana_pipeline,
+    is_sana_model,
+)
 from typing import Any
 from diffusers import (
     LCMScheduler,
@@ -63,7 +68,13 @@ def get_lcm_model_pipeline(
     pipeline_args={},
 ):
     pipeline = None
-    if model_id == "latent-consistency/lcm-sdxl":
+    if is_sana_model(model_id):
+        pipeline = get_sana_pipeline(
+            model_id,
+            use_local_model,
+            **pipeline_args,
+        )
+    elif model_id == "latent-consistency/lcm-sdxl":
         pipeline = _get_lcm_pipeline_from_base_model(
             model_id,
             "stabilityai/stable-diffusion-xl-base-1.0",
@@ -119,5 +130,7 @@ def get_image_to_image_pipeline(pipeline: Any) -> Any:
         return StableDiffusionImg2ImgPipeline(**components)
     elif pipeline_class == "StableDiffusionXLPipeline":
         return StableDiffusionXLImg2ImgPipeline(**components)
+    elif pipeline_class in ("SanaPipeline", "SanaSprintPipeline"):
+        return get_sana_image_to_image_pipeline(pipeline)
     else:
         raise Exception(f"Unknown pipeline {pipeline_class}")

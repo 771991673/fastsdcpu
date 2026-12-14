@@ -61,8 +61,8 @@ def get_models_ui() -> None:
         with gr.Row():
             lcm_model_id = gr.Dropdown(
                 app_settings.lcm_models,
-                label="LCM model",
-                info="Diffusers LCM model ID",
+                label="LCM / SANA model",
+                info="Diffusers LCM or SANA model ID (SANA: 2 inference steps, guidance 4.5)",
                 value=get_valid_model_id(
                     app_settings.lcm_models,
                     app_settings.settings.lcm_diffusion_setting.lcm_model_id,

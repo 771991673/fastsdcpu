@@ -1,6 +1,7 @@
 env
 env_old
 .env.flux
+.env.sana
 *.bak
 *.pyc
 __pycache__

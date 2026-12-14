@@ -39,6 +39,11 @@ echo.
 
 set "PYTHON_COMMAND=%~dp0env\Scripts\python.exe"
 if not exist "%PYTHON_COMMAND%" goto no_python
+where uv >nul 2>&1
+if %errorlevel% neq 0 (
+    echo Error: uv command not found, please install uv and try again.
+    goto failed
+)
 
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/docs -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
 if not errorlevel 1 (
@@ -60,8 +65,7 @@ echo.
 
 start "" powershell -NoProfile -WindowStyle Hidden -Command "for ($i=0; $i -lt 90; $i++) { try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/docs -TimeoutSec 2; if ($r.StatusCode -eq 200) { Start-Process 'http://localhost:8000/docs'; exit 0 } } catch { Start-Sleep -Seconds 2 } }"
 
-call "%~dp0env\Scripts\activate.bat"
-"%PYTHON_COMMAND%" "%~dp0src\app.py" --openai-api --port 8000
+uv run --no-project --python "%PYTHON_COMMAND%" "%~dp0src\app.py" --openai-api --port 8000
 echo.
 echo The API stopped.
 goto finish

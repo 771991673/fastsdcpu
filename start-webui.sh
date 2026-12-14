@@ -1,25 +1,21 @@
 #!/usr/bin/env bash
 echo Starting FastSD CPU please wait...
 set -e
-PYTHON_COMMAND="python3"
 
-if ! command -v python3 &>/dev/null; then
-    if ! command -v python &>/dev/null; then
-        echo "Error: Python not found, please install python 3.8 or higher and try again"
-        exit 1
-    fi
+BASEDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_COMMAND="$BASEDIR/env/bin/python"
+
+if [ ! -x "$PYTHON_COMMAND" ]; then
+    echo "Error: Python environment not found, please run ./install.sh first"
+    exit 1
 fi
 
-if command -v python &>/dev/null; then
-   PYTHON_COMMAND="python"
+if ! command -v uv &>/dev/null; then
+    echo "Error: uv command not found, please install uv and try again"
+    exit 1
 fi
 
-echo "Found $PYTHON_COMMAND command"
-
-python_version=$($PYTHON_COMMAND --version 2>&1 | awk '{print $2}')  
+python_version=$("$PYTHON_COMMAND" --version 2>&1 | awk '{print $2}')
 echo "Python version : $python_version"
 
-BASEDIR=$(pwd)
-# shellcheck disable=SC1091
-source "$BASEDIR/env/bin/activate"
-$PYTHON_COMMAND src/app.py -w
+uv run --no-project --python "$PYTHON_COMMAND" "$BASEDIR/src/app.py" -w

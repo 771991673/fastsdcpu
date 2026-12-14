@@ -1,0 +1,37 @@
+# SANA OpenAI-compatible image API (PyTorch, CPU).
+# The first start downloads the model into the hf_cache volume.
+services:
+  sana-api:
+    build: .
+    image: fastsdcpu-sana-api
+    container_name: fastsdcpu-sana-api
+    ports:
+      - "${SANA_API_PORT:-8000}:8000"
+    environment:
+      SANA_MODEL_ID: ${SANA_MODEL_ID:-Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers}
+      SANA_STEPS: ${SANA_STEPS:-2}
+      SANA_GUIDANCE_SCALE: ${SANA_GUIDANCE_SCALE:-4.5}
+      DEVICE: ${DEVICE:-cpu}
+      HF_HOME: /data/huggingface
+      HUGGINGFACE_HUB_CACHE: /data/huggingface/hub
+      TRANSFORMERS_CACHE: /data/huggingface/transformers
+      HF_DATASETS_CACHE: /data/huggingface/datasets
+      HF_TOKEN: ${HF_TOKEN:-}
+      API_KEY: ${API_KEY:-}
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - sana_hf_cache:/data/huggingface
+      - sana_results:/app/results
+    shm_size: "2gb"
+    restart: unless-stopped
+    command: ["python", "src/app.py", "--sana-api", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+volumes:
+  sana_hf_cache:
+  sana_results:

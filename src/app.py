@@ -52,7 +52,12 @@ group.add_argument(
 group.add_argument(
     "--openai-api",
     action="store_true",
-    help="Start OpenAI-compatible FLUX.2-klein image API",
+    help="Start OpenAI-compatible image API (FLUX or SANA if SANA_MODEL_ID is set)",
+)
+group.add_argument(
+    "--sana-api",
+    action="store_true",
+    help="Start OpenAI-compatible SANA image API (PyTorch, CPU/CUDA/MPS)",
 )
 group.add_argument(
     "-m",
@@ -82,7 +87,7 @@ parser.add_argument(
 parser.add_argument(
     "--lcm_model_id",
     type=str,
-    help="Model ID or path,Default stabilityai/sd-turbo",
+    help="LCM or SANA model ID or path,Default stabilityai/sd-turbo",
     default="stabilityai/sd-turbo",
 )
 parser.add_argument(
@@ -90,6 +95,15 @@ parser.add_argument(
     type=str,
     help="OpenVINO Model ID or path,Default rupeshs/sd-turbo-openvino",
     default="rupeshs/sd-turbo-openvino",
+)
+parser.add_argument(
+    "--sana_model_id",
+    type=str,
+    help=(
+        "SANA model ID used by --sana-api "
+        "(default: SANA_MODEL_ID or Sana_Sprint_0.6B_1024px_diffusers)"
+    ),
+    default=None,
 )
 parser.add_argument(
     "--prompt",
@@ -118,7 +132,7 @@ parser.add_argument(
 parser.add_argument(
     "--inference_steps",
     type=int,
-    help="Number of steps,default : 1",
+    help="Number of steps,default : 1 (use 2 for SANA Sprint)",
     default=1,
 )
 parser.add_argument(
@@ -338,6 +352,17 @@ elif args.api:
 
     start_web_server(args.port)
 elif args.openai_api:
+    from backend.api.openai_images import start_openai_server
+
+    start_openai_server(args.port)
+elif args.sana_api:
+    import os
+
+    os.environ["SANA_MODEL_ID"] = (
+        args.sana_model_id
+        or os.environ.get("SANA_MODEL_ID")
+        or "Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers"
+    )
     from backend.api.openai_images import start_openai_server
 
     start_openai_server(args.port)
