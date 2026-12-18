@@ -2,11 +2,10 @@
 
 <div align="center">
   <a href="https://trendshift.io/repositories/3957" target="_blank"><img src="https://trendshift.io/api/badge/repositories/3957" alt="rupeshs%2Ffastsdcpu | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
-</div>
+</div> 
 
-FastSD CPU is a faster version of Stable Diffusion on CPU. Based on [Latent Consistency Models](https://github.com/luosiallen/latent-consistency-model) and
-[Adversarial Diffusion Distillation](https://nolowiz.com/fast-stable-diffusion-on-cpu-using-fastsd-cpu-and-openvino/).
-
+FastSD CPU is a faster version of Stable Diffusion on CPU. Based on [Latent Consistency Models](https://github.com/luosiallen/latent-consistency-model) ,
+[Adversarial Diffusion Distillation](https://nolowiz.com/fast-stable-diffusion-on-cpu-using-fastsd-cpu-and-openvino/) and distilled few steps models.
 ![FastSD CPU screenshot](https://raw.githubusercontent.com/rupeshs/fastsdcpu/main/docs/images/fastsdcpu-webui.png)
 The following interfaces are available :
 
@@ -17,6 +16,10 @@ The following interfaces are available :
 🚀 Using **OpenVINO(SDXS-512-0.9)**, it took **0.82 seconds** (**820 milliseconds**) to create a single 512x512 image on a **Core i7-12700**.
 
 ## 📰 News
+- **2026-12-12** - Added Qwen 2.1 Image DMD2 2 steps support and multiple image input edit 
+- **2026-10-31** - Added Fibo 2.0 Edit Turbo support (OpenVINO, INT4), instruction based image editing (4 steps)
+- **2026-10-25** - Added FLUX.3 Image Klein support (OpenVINO, INT4), text-to-image and image editing (2 to 4 steps)
+- **2026-10-18** - Add Iris 3B Turbo OpenVINO support for pixel-space image generation (No VAE)
 - **2026-07-05** - Add bonsai image (1 bit) GGUF support, Flux2 Klein GGUF support
 - **2026-06-21** - Added FLUX.2-klein-4B support(OpenVINO), image editing support, photo restoration, colorization (2 to 4 steps)
 - **2026-05-01** - Docker support, HF demo 
@@ -36,8 +39,12 @@ The following interfaces are available :
 - [Architecture](#architecture)
 - [Benchmarks](#fast-inference-benchmarks)
 - [OpenVINO Support](#openvino)
-- [Installation](#installation)
+- [Iris 3B OpenVINO (pixel-space)](#iris-openvino)
+- [FLUX.3 Image Klein OpenVINO](#flux3-openvino)
+- [Fibo 2.0 Edit Turbo OpenVINO](#fibo2-openvino)
+- [Qwen-Image 2.1 DMD2 2 steps OpenVINO](#qwen-image-openvino)
 - [Image Editing support](#image-edit)
+- [Installation](#installation)
 - [Real-time text to image (EXPERIMENTAL)](#real-time-text-to-image)
 - [Models](#models)
 - [How to use Lora models](#useloramodels)
@@ -85,7 +92,7 @@ Model (LCM-LoRA): Dreamshaper v8, 3 step, 512 x 512
 | LCM                   | 2 GB          |
 | LCM-LoRA              | 4 GB          |
 | OpenVINO(Flux2)       | 8 GB          |
-| OpenVINO              | 11 GB         |
+| OpenVINO(Iris 3B)(1024 x 1024)     | 8.4 GB        |
 
 If we enable Tiny decoder(TAESD) we can save some memory(2GB approx) for example in OpenVINO mode memory usage will become 9GB.
 
@@ -159,6 +166,11 @@ If we enable Tiny decoder(TAESD) we can save some memory(2GB approx) for example
 - Add FLUX.2-klein-4B OpenVINO support
 - Add image editing support
 - Add bonsai image (1 bit) GGUF support, Flux 2 Klein GGUF model support
+- Add Iris 3B Turbo OpenVINO support for pixel-space image generation (VAE-free)
+- Add FLUX.3 image kelin(OpenVINO) support, text to image and image editing(2 to 4 steps)
+- Add Fibo 2.0 Edit Turbo (OpenVINO) support, instruction based image editing(4 steps)
+- Add Qwen-Image 2.1 DMD2 (OpenVINO) support, text to image and image editing(2 steps)
+- Add image editing with multiple input images
 
 ## Architecture
 
@@ -317,6 +329,115 @@ We have converted SD/SDXL Turbo models to OpenVINO for fast inference on CPU. Th
 
 You can directly use these models in FastSD CPU.
 
+<a id="iris-openvino"></a>
+
+### Iris 3B Turbo OpenVINO support (pixel-space generation)
+
+FastSD CPU supports [Iris-3B](https://huggingface.co/speridlabs/iris-3b) Turbo in OpenVINO mode. Iris is a pixel-space diffusion transformer: it generates the image pixels directly, with no VAE and no latents, so there is no VAE decode step.
+
+- *Iris 3B Turbo OpenVINO int8* - [rupeshs/iris-3b-int8-ov](https://huggingface.co/rupeshs/iris-3b-int8-ov)
+
+The model is compressed to int8 (weight compression, NNCF `INT8_ASYM`), giving a **6.9 GB** download (transformer and Qwen3-VL text encoder).
+
+| Item            | Value                                |
+| --------------- | ------------------------------------ |
+| Model size      | 6.9 GB (int8)                        |
+| Peak system RAM | ~8.4 GB                              |
+| Image size      | 1024 x 1024 only                     |
+| Steps           | 4 (1 to 3 also run, with rougher images) |
+| Latency         | ~90 s per image, 4 steps, Core i7-12700 |
+
+To use it, select OpenVINO mode, choose `rupeshs/iris-3b-int8-ov` and use these settings:
+
+- Image size 1024 x 1024
+- Inference steps 4
+- Negative prompt empty, Tiny AutoEncoder off
+
+
+:exclamation: Please note the following points with the Iris workflow:
+
+- Only text to image generation is supported
+- Guidance scale, LoRA and ControlNet have no effect
+- Tested on CPU and iGPU
+
+<a id="flux3-openvino"></a>
+
+### FLUX.3 Image Klein OpenVINO support
+
+FastSD CPU supports [FLUX.3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein-base) in OpenVINO mode, for both text to image and image editing. The model is the 5.6B Klein base with a [4-step distillation LoRA](https://huggingface.co/Muinez/flux3-klein-distil-4step) merged into the DiT, so it needs only 2 to 4 steps.
+
+- *FLUX.3 Image Klein OpenVINO int4* - [rupeshs/flux3-image-klein-int4-ov](https://huggingface.co/rupeshs/flux3-image-klein-int4-ov)
+
+The DiT and the Qwen3-VL text encoder are compressed to int4 (NNCF weight compression), and the VAE stays FP16. This brings the 20.5 GB original download down to **5.6 GB**.
+- 512x512 image generation needs around 8 to 9 GB system RAM
+
+| Item            | Value                                         |
+| --------------- | --------------------------------------------- |
+| Model size      | 5.6 GB (int4)                                 |
+| Image size      | Width and height must be multiples of 16      |
+| Steps           | 4 (2 steps gives good results at 1024 x 1024) |
+| Latency         | ~36 s, text to image, 512 x 512, 4 steps,Intel Core i7-12700 |
+| Latency (edit)  | ~72 s, 1 reference image, 512 x 512, 4 steps,Intel Core i7-12700 |
+
+To use it, select OpenVINO mode and choose `rupeshs/flux3-image-klein-int4-ov`. 
+
+:exclamation: Please note the following points with the FLUX.3 workflow:
+ - Use long, descriptive prompts. FLUX.3 is trained on detailed scene captions, so describe the subject, setting, lighting, style and composition. There is no 77 token CLIP limit: the Qwen3-VL text encoder accepts prompts up to 4096 tokens
+- Guidance scale and negative prompt have no effect (the few-step model runs without CFG)
+- The weights are under the FLUX Kommunity License, and the text encoder is under Apache-2.0
+
+<a id="fibo2-openvino"></a>
+
+### Fibo 2.0 Edit Turbo OpenVINO support
+
+FastSD CPU supports [Fibo 2.0 Edit Turbo](https://huggingface.co/briaai/Fibo-2.0-edit-turbo) by Bria AI in OpenVINO mode, for image editing. It is an 8B flow-matching DiT distilled for 4-step editing without classifier-free guidance, with a Qwen3-VL-4B text encoder that sees the image to edit and the FLUX.2 VAE.
+
+- *Fibo 2.0 Edit Turbo OpenVINO int4* - [rupeshs/fibo2-edit-turbo-int4-ov](https://huggingface.co/rupeshs/fibo2-edit-turbo-int4-ov)
+
+The DiT is compressed to int4 and the Qwen3-VL language model to int8 (NNCF weight compression), the Qwen3-VL vision encoder and the VAE stay FP16.
+
+| Item            | Value                                                                       |
+| --------------- | --------------------------------------------------------------------------- |
+| Task            | Image editing only (no text to image, use Fibo 2.0 Dev for that)             |
+| Steps           | 4                                                                           |
+| Image size      | The aspect ratio of the input image, at about the area of the width x height setting |
+| Model size      | 8.8 GB (int4 DiT, int8 text encoder)                                        |
+| Latency (edit)  | ~146 s, 560 x 448 (about 512 x 512), 4 steps, Intel Core i7-12700           |
+
+To use it, select OpenVINO mode, choose `rupeshs/fibo2-edit-turbo-int4-ov` and use the Edit Image tab.
+
+:exclamation: Please note the following points with the Fibo 2.0 workflow:
+- Fibo 2.0 is trained on structured JSON captions (VGL). A plain edit instruction works, you can also pass a JSON caption of the result with an `edit_instruction` key, as [bria-vgl](https://github.com/Bria-AI/vgl) writes it
+- Guidance scale and negative prompt have no effect (the turbo model runs without CFG)
+- The weights are under the CC BY-NC 4.0 license, for **non-commercial use only**; commercial use needs an agreement with [Bria AI](https://platform.bria.ai/licensing/pricing?model=fibo-2)
+
+<a id="qwen-image-openvino"></a>
+
+### Qwen-Image 2.1 DMD2 2 steps OpenVINO support
+
+FastSD CPU supports [Qwen-Image 2.1](https://huggingface.co/Qwen/Qwen-Image-2.1) in OpenVINO mode, for both text to image and image editing. The model is the 7B Qwen-Image 2.1 DiT with the [DMD2 2-step LoRA](https://huggingface.co/linoyts/Qwen-Image-2.1-DMD2-2steps) merged in, so it needs only 2 steps.
+
+- *Qwen-Image 2.1 DMD2 2 steps OpenVINO int4* - [rupeshs/qwen-image-2.1-dmd2-2step-ov-int4](https://huggingface.co/rupeshs/qwen-image-2.1-dmd2-2step-ov-int4)
+
+The DiT and the Qwen3-VL text and vision encoders are compressed to int4 (NNCF weight compression), and the VAE stays FP16.
+
+| Item            | Value                                                                       |
+| --------------- | --------------------------------------------------------------------------- |
+| Task            | Text to image and image editing (up to 10 input images)                     |
+| Steps           | 2 (fixed)                                                                   |
+| Image size      | Text to image: width and height must be multiples of 32. Editing: the aspect ratio of the first input image, at about the area of the width x height setting |
+| Model size      | 9.0 GB (int4)                                                               |
+| Peak RAM        | ~21 GB text to image, ~22 GB edit with 1 input image, 512 x 512             |
+| Latency         | ~31 s at 512 x 512, ~147 s at 1024 x 1024, text to image, 2 steps, Intel Core i7-12700 |
+| Latency (edit)  | ~61 s with 1 input image, ~95 s with 2 input images, 512 x 512, 2 steps, Intel Core i7-12700 |
+
+To use it, select OpenVINO mode, choose `rupeshs/qwen-image-2.1-dmd2-2step-ov-int4` and set the inference steps to 2.
+
+:exclamation: Please note the following points with the Qwen-Image 2.1 workflow:
+- Inference steps must be 2, any other value gives an error
+- Guidance scale has no effect (the 2-step model runs without CFG), negative prompt and Tiny AutoEncoder are not supported
+- The weights are under the [Qwen Research License](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE), for **non-commercial research and evaluation use only**
+
 ### Convert SD 1.5 models to OpenVINO LCM-LoRA fused models
 
 We first creates LCM-LoRA baked in model,replaces the scheduler with LCM and then converts it into OpenVINO model. For more details check [LCM OpenVINO Converter](https://github.com/rupeshs/lcm-openvino-converter), you can use this tools to convert any StableDiffusion 1.5 fine tuned models to OpenVINO.
@@ -325,9 +446,18 @@ We first creates LCM-LoRA baked in model,replaces the scheduler with LCM and the
 
 ## Image Editing Support
 
-FastSDCPU now supports image editing via FLUX.2-klein-4B OpenVINO model
+FastSD CPU supports image editing in OpenVINO mode with the following models:
 
-To use image editing use OpenVINO mode and use [rupeshs/flux2-klein-4b-int4-ov](https://huggingface.co/rupeshs/flux2-klein-4b-int4-ov)
+| Model               | OpenVINO model                                                                                        | Steps  | Text to image | Details                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------- | ------ | ------------- | ----------------------------------------- |
+| FLUX.2-klein-4B     | [rupeshs/flux2-klein-4b-int4-ov](https://huggingface.co/rupeshs/flux2-klein-4b-int4-ov)               | 3 to 4 | Yes           | -                                         |
+| FLUX.3 Image Klein  | [rupeshs/flux3-image-klein-int4-ov](https://huggingface.co/rupeshs/flux3-image-klein-int4-ov)         | 2 to 4 | Yes           | [Notes](#flux3-openvino)                  |
+| Fibo 2.0 Edit Turbo | [rupeshs/fibo2-edit-turbo-int4-ov](https://huggingface.co/rupeshs/fibo2-edit-turbo-int4-ov)           | 4      | No, edit only | [Notes](#fibo2-openvino) (non-commercial) |
+| Qwen-Image 2.1 DMD2 | [rupeshs/qwen-image-2.1-dmd2-2step-ov-int4](https://huggingface.co/rupeshs/qwen-image-2.1-dmd2-2step-ov-int4) | 2      | Yes           | [Notes](#qwen-image-openvino) (non-commercial) |
+
+To edit an image, select OpenVINO mode, choose one of these models and use the Edit Image tab in the Web UI.
+
+You can also add several images and combine them, up to 10 (5 for Fibo 2.0). Refer to them in upload order as *image 1*, *image 2*, e.g. *Dress the person in image 1 with the outfit from image 2*. The first image sets the aspect ratio of the output, and each extra image makes generation slower.
 
 FastSD comes with following image editing prompt presets:
 
@@ -335,6 +465,7 @@ FastSD comes with following image editing prompt presets:
 - Restore old photo and colorize
 - Colorize photo
 - Enhance photo
+- Professional headshot
 
 ![Restore old photo](https://raw.githubusercontent.com/rupeshs/fastsdcpu/refs/heads/main/docs/images/fastsd-image-restoration.png)
 *Restore an old photo using FastSDCPU image edit prompt preset*

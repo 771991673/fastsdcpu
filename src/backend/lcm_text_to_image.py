@@ -1,5 +1,7 @@
 import gc
-from math import ceil
+import re
+from math import ceil, sqrt
+from pathlib import Path
 from typing import Any, List
 import random
 
@@ -17,11 +19,15 @@ from backend.models.lcmdiffusion_setting import (
     LCMLora,
 )
 from backend.openvino.pipelines import (
+    get_fibo2_edit_pipeline,
+    get_flux3_image_klein_pipeline,
     get_ov_image_to_image_pipeline,
     get_ov_text_to_image_pipeline,
     ov_load_tiny_autoencoder,
     get_ov_diffusion_pipeline,
     get_flux_klein_pipeline,
+    get_iris_pipeline,
+    get_qwen_image_pipeline,
 )
 from backend.pipelines.lcm import (
     get_image_to_image_pipeline,
@@ -86,7 +92,7 @@ class LCMTextToImage:
         self.torch_data_type = (
             torch.float32 if is_openvino_device() or DEVICE == "mps" else torch.float16
         )
-        self.ov_model_id = None
+        self.ov_model_id = ""
         print(f"Torch datatype : {self.torch_data_type}")
 
     def _pipeline_to_device(self):
@@ -128,8 +134,13 @@ class LCMTextToImage:
                 beta_end=0.01,
             )
 
+    def _ov_model_name(self) -> str:
+        """The OpenVINO model's repo or folder name, lower case. Model types are detected
+        from it, not from the full local path, whose parent folders may contain other model names."""
+        return Path(self.ov_model_id).name.lower()
+
     def _is_hetero_pipeline(self) -> bool:
-        return "square" in self.ov_model_id.lower()
+        return "square" in self._ov_model_name()
 
     def _load_ov_hetero_pipeline(self):
         print("Loading Heterogeneous Compute pipeline")
@@ -184,6 +195,8 @@ class LCMTextToImage:
         return self.model_id
 
     def _is_sana_model(self) -> bool:
+        if self.use_openvino:
+            return "sana" in self._ov_model_name()
         if self.use_lcm_lora or self.use_gguf_model:
             return False
         return is_sana_model_id(self._get_current_model_id())
@@ -206,8 +219,47 @@ class LCMTextToImage:
             return {"intermediate_timesteps": None}
         return {}
 
+    def _is_iris_model(self) -> bool:
+        return "iris" in self._ov_model_name()
+
     def _is_flux_klein_model(self) -> bool:
-        return "flux2-klein" in self.ov_model_id.lower()
+        return "flux2-klein" in self._ov_model_name()
+
+    def _is_flux3_klein_model(self) -> bool:
+        return "flux3" in self._ov_model_name()
+
+    def _is_fibo2_model(self) -> bool:
+        return "fibo2" in self._ov_model_name()
+
+    def _is_qwen_image_model(self) -> bool:
+        model_id = self._ov_model_name()
+        return "qwen-image" in model_id or "qwen_image" in model_id
+
+    @staticmethod
+    def _get_edit_images(lcm_diffusion_setting: LCMDiffusionSetting) -> list:
+        """The images to edit: init_image holds one image or a list of them."""
+        init_image = lcm_diffusion_setting.init_image
+        if isinstance(init_image, (list, tuple)):
+            return [image for image in init_image if image is not None]
+        return [init_image] if init_image is not None else []
+
+    @staticmethod
+    def _get_fibo2_edit_prompt(prompt: str, num_images: int) -> str:
+        """The prompt with "image 1" written as "<image_1>", the way Fibo 2.0 refers to one of several images.
+        A JSON prompt is returned as it is."""
+        if num_images < 2 or prompt.lstrip().startswith("{"):
+            return prompt
+
+        def to_reference(match: re.Match) -> str:
+            number = int(match.group(1))
+            return f"<image_{number}>" if 1 <= number <= num_images else match.group(0)
+
+        return re.sub(
+            r"(?<![<\w])image\s*(\d+)\b", to_reference, prompt, flags=re.IGNORECASE
+        )
+
+    def _max_edit_images(self) -> int:
+        return 5 if self._is_fibo2_model() else 10
 
     def _do_validations(self, lcm_diffusion_setting: LCMDiffusionSetting) -> None:
         modes = [
@@ -217,33 +269,81 @@ class LCMTextToImage:
         ]
         self._validate_mode(modes)
 
-        if self._is_flux_klein_model() and lcm_diffusion_setting.use_openvino:
+        if self._is_iris_model() and lcm_diffusion_setting.use_openvino:
             if lcm_diffusion_setting.negative_prompt:
                 raise ValueError(
-                    "Negative prompt is not supported for Flux2 Klein model in OpenVINO mode."
+                    "Negative prompt is not supported for Iris model in OpenVINO mode."
                 )
             if lcm_diffusion_setting.use_tiny_auto_encoder:
                 raise ValueError(
-                    "Tiny AutoEncoder is not supported for Flux2 Klein model in OpenVINO mode."
+                    "Tiny AutoEncoder is not supported for Iris model in OpenVINO mode."
+                )
+        if (
+            self._is_flux_klein_model() or self._is_flux3_klein_model()
+        ) and lcm_diffusion_setting.use_openvino:
+            if lcm_diffusion_setting.negative_prompt:
+                raise ValueError(
+                    "Negative prompt is not supported for Flux Klein model in OpenVINO mode."
+                )
+            if lcm_diffusion_setting.use_tiny_auto_encoder:
+                raise ValueError(
+                    "Tiny AutoEncoder is not supported for Flux Klein model in OpenVINO mode."
+                )
+
+        if self._is_fibo2_model() and lcm_diffusion_setting.use_openvino:
+            if lcm_diffusion_setting.diffusion_task != DiffusionTask.edit_image.value:
+                raise ValueError(
+                    "Fibo 2.0 Edit Turbo model supports only image editing in OpenVINO mode."
+                )
+            if lcm_diffusion_setting.use_tiny_auto_encoder:
+                raise ValueError(
+                    "Tiny AutoEncoder is not supported for Fibo 2.0 model in OpenVINO mode."
+                )
+
+        if self._is_qwen_image_model() and lcm_diffusion_setting.use_openvino:
+            if lcm_diffusion_setting.diffusion_task not in (
+                DiffusionTask.text_to_image.value,
+                DiffusionTask.edit_image.value,
+            ):
+                raise ValueError(
+                    "Qwen-Image model supports only text to image and image editing in OpenVINO mode."
+                )
+            if lcm_diffusion_setting.negative_prompt:
+                raise ValueError(
+                    "Negative prompt is not supported for Qwen-Image model in OpenVINO mode."
+                )
+            if lcm_diffusion_setting.use_tiny_auto_encoder:
+                raise ValueError(
+                    "Tiny AutoEncoder is not supported for Qwen-Image model in OpenVINO mode."
                 )
 
         if lcm_diffusion_setting.diffusion_task == DiffusionTask.edit_image.value:
-            if (
-                not lcm_diffusion_setting.use_openvino
-                or not self._is_flux_klein_model()
+            if not lcm_diffusion_setting.use_openvino or not (
+                self._is_flux_klein_model()
+                or self._is_flux3_klein_model()
+                or self._is_fibo2_model()
+                or self._is_qwen_image_model()
             ):
                 raise ValueError(
-                    "Image editing only supported with Flux2 Klein model in OpenVINO mode"
+                    "Image editing only supported with Flux Klein, Fibo 2.0 or Qwen-Image models in OpenVINO mode"
                 )
             if lcm_diffusion_setting.negative_prompt:
                 raise ValueError(
                     "Negative prompt is not supported for Flux2 Klein model in OpenVINO mode."
+                )
+            num_edit_images = len(self._get_edit_images(lcm_diffusion_setting))
+            if num_edit_images == 0:
+                raise ValueError("Please provide an image to edit.")
+            max_edit_images = self._max_edit_images()
+            if num_edit_images > max_edit_images:
+                raise ValueError(
+                    f"This model can edit at most {max_edit_images} images at once, not {num_edit_images}."
                 )
 
         if (
             lcm_diffusion_setting.diffusion_task == DiffusionTask.image_to_image.value
             and lcm_diffusion_setting.use_openvino
-            and self._is_flux_klein_model()
+            and (self._is_flux_klein_model() or self._is_flux3_klein_model())
         ):
             raise ValueError(
                 "Image to image generation is not supported with Flux2 Klein model in OpenVINO mode."
@@ -270,7 +370,11 @@ class LCMTextToImage:
         lcm_diffusion_setting: LCMDiffusionSetting = LCMDiffusionSetting(),
     ) -> None:
         # Mode validation either LCM LoRA or OpenVINO or GGUF
-        self.ov_model_id = lcm_diffusion_setting.openvino_lcm_model_id
+        self.ov_model_id = (
+            lcm_diffusion_setting.openvino_lcm_model_id
+            if lcm_diffusion_setting.use_openvino
+            else ""
+        )
         self.model_id = lcm_diffusion_setting.lcm_model_id
         self.use_openvino = lcm_diffusion_setting.use_openvino
         self.use_lcm_lora = lcm_diffusion_setting.use_lcm_lora
@@ -292,18 +396,21 @@ class LCMTextToImage:
                 lcm_diffusion_setting.image_height,
             )
         if lcm_diffusion_setting.diffusion_task == DiffusionTask.edit_image.value:
-            max_size = max(
-                lcm_diffusion_setting.image_width, lcm_diffusion_setting.image_height
-            )
-            new_width, new_height = get_image_edit_dimensions(
-                lcm_diffusion_setting.init_image,
-                max_size,
-            )
-            lcm_diffusion_setting.init_image = resize_pil_image(
-                lcm_diffusion_setting.init_image,
-                new_width,
-                new_height,
-            )
+            edit_images = self._get_edit_images(lcm_diffusion_setting)
+            if not self._is_fibo2_model() and not self._is_qwen_image_model():
+                # Fibo 2.0 and Qwen-Image resize the original images to the size they need themselves
+                max_size = max(
+                    lcm_diffusion_setting.image_width,
+                    lcm_diffusion_setting.image_height,
+                )
+                resized_images = []
+                for image in edit_images:
+                    new_width, new_height = get_image_edit_dimensions(image, max_size)
+                    resized_images.append(
+                        resize_pil_image(image, new_width, new_height)
+                    )
+                edit_images = resized_images
+            lcm_diffusion_setting.init_image = edit_images
 
         # Reset current pipeline references to allow the garbage
         # collector to correctly free the pipeline when necessary
@@ -361,6 +468,14 @@ class LCMTextToImage:
                     del self.pipeline
                     self.pipeline = None
                     gc.collect()
+                # Drop the LCM / LCM-LoRA mode pipelines, otherwise generate() swaps
+                # txt2img_pipeline back into self.pipeline instead of the OpenVINO one
+                self.txt2img_pipeline = None
+                self.img2img_pipeline = None
+                self.img_to_img_pipeline = None
+                self.controlnet_pipeline = None
+                self.controlnet_img2img_pipeline = None
+                gc.collect()
                 self.is_openvino_init = True
                 if (
                     lcm_diffusion_setting.diffusion_task
@@ -371,13 +486,32 @@ class LCMTextToImage:
                     print(
                         f"***** Init Text to image (OpenVINO) - {self.ov_model_id} *****"
                     )
-                    if "flux" in self.ov_model_id.lower() or self._is_sana_model():
-                        if self._is_flux_klein_model():
-                            print("Loading OpenVINO Flux Klein pipeline")
-                            self.pipeline = get_flux_klein_pipeline(
-                                self.ov_model_id,
-                                use_local_model,
-                            )
+                    if self._is_fibo2_model():
+                        print("Loading OpenVINO Fibo 2.0 Edit pipeline")
+                        self.pipeline = get_fibo2_edit_pipeline(
+                            self.ov_model_id,
+                            use_local_model,
+                        )
+                    elif self._is_qwen_image_model():
+                        print("Loading OpenVINO Qwen-Image pipeline")
+                        self.pipeline = get_qwen_image_pipeline(
+                            self.ov_model_id,
+                            use_local_model,
+                        )
+                    elif "flux" in self._ov_model_name() or self._is_sana_model():
+                        if self._is_flux_klein_model() or self._is_flux3_klein_model():
+                            if "flux3" in self._ov_model_name():
+                                print("Loading OpenVINO Flux3 image Klein pipeline")
+                                self.pipeline = get_flux3_image_klein_pipeline(
+                                    self.ov_model_id,
+                                    use_local_model,
+                                )
+                            else:
+                                print("Loading OpenVINO Flux2 Klein pipeline")
+                                self.pipeline = get_flux_klein_pipeline(
+                                    self.ov_model_id,
+                                    use_local_model,
+                                )
                         else:
                             if self._is_sana_model():
                                 print("Loading OpenVINO SANA Sprint pipeline")
@@ -386,6 +520,12 @@ class LCMTextToImage:
                             self.pipeline = get_ov_diffusion_pipeline(self.ov_model_id)
                     elif self._is_hetero_pipeline():
                         self._load_ov_hetero_pipeline()
+                    elif self._is_iris_model():
+                        print("Loading Iris model pipeline(No VAE)")
+                        self.pipeline = get_iris_pipeline(
+                            self.ov_model_id,
+                            use_local_model,
+                        )
                     else:
                         self.pipeline = get_ov_text_to_image_pipeline(
                             self.ov_model_id,
@@ -647,7 +787,7 @@ class LCMTextToImage:
 
         is_openvino_pipe = lcm_diffusion_setting.use_openvino and is_openvino_device()
         if is_openvino_pipe and not self._is_hetero_pipeline():
-            print("Using OpenVINO")
+            print("Using OpenVINO generating image...")
             if self.is_openvino_init and self._is_sana_model():
                 self._compile_ov_pipeline(lcm_diffusion_setting)
 
@@ -715,6 +855,34 @@ class LCMTextToImage:
                         guidance_scale=guidance_scale,
                         width=lcm_diffusion_setting.image_width,
                         height=lcm_diffusion_setting.image_height,
+                        num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                    ).images
+                elif self._is_flux3_klein_model():
+                    result_images = self.pipeline(
+                        prompt=lcm_diffusion_setting.prompt,
+                        num_inference_steps=lcm_diffusion_setting.inference_steps,
+                        width=lcm_diffusion_setting.image_width,
+                        height=lcm_diffusion_setting.image_height,
+                        num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                        generator=seeds,
+                    ).images
+                elif self._is_qwen_image_model():
+                    result_images = self.pipeline(
+                        prompt=lcm_diffusion_setting.prompt,
+                        num_inference_steps=lcm_diffusion_setting.inference_steps,
+                        width=lcm_diffusion_setting.image_width,
+                        height=lcm_diffusion_setting.image_height,
+                        num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                        generator=seeds,
+                    ).images
+                elif self._is_iris_model():
+                    result_images = self.pipeline(
+                        prompt=lcm_diffusion_setting.prompt,
+                        num_inference_steps=lcm_diffusion_setting.inference_steps,
+                        width=lcm_diffusion_setting.image_width,
+                        height=lcm_diffusion_setting.image_height,
+                        num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                        generator=seeds,
                     ).images
                 else:
                     result_images = self.pipeline(
@@ -740,12 +908,51 @@ class LCMTextToImage:
                     num_images_per_prompt=lcm_diffusion_setting.number_of_images,
                 ).images
             if lcm_diffusion_setting.diffusion_task == DiffusionTask.edit_image.value:
+                edit_images = self._get_edit_images(lcm_diffusion_setting)
+                edit_prompt = lcm_diffusion_setting.prompt
+                edit_args = {}
+                if self._is_flux3_klein_model():
+                    edit_args = {"generator": seeds}
+                elif self._is_fibo2_model():
+                    edit_prompt = self._get_fibo2_edit_prompt(
+                        edit_prompt, len(edit_images)
+                    )
+                    # The output keeps the image's aspect ratio, at about the area of the image size setting
+                    edit_args = {
+                        "generator": seeds,
+                        "area": lcm_diffusion_setting.image_width
+                        * lcm_diffusion_setting.image_height,
+                    }
+                elif self._is_qwen_image_model():
+                    # The output keeps the image's aspect ratio, at about the area of the image size setting
+                    output_resolution = round(
+                        sqrt(
+                            lcm_diffusion_setting.image_width
+                            * lcm_diffusion_setting.image_height
+                        )
+                    )
+                    edit_args = {
+                        "generator": seeds,
+                        "output_resolution": output_resolution,
+                    }
+                    if len(edit_images) > 1:
+                        # Qwen-Image sizes the output from the last image; use the first, as the other models do
+                        from backend.openvino.ov_qwen_image_pipeline import (
+                            prepare_reference,
+                        )
+
+                        width, height = prepare_reference(
+                            edit_images[0], output_resolution
+                        ).size
+                        edit_args["width"] = width
+                        edit_args["height"] = height
                 result_images = self.pipeline(
-                    image=[lcm_diffusion_setting.init_image],
-                    prompt=lcm_diffusion_setting.prompt,
+                    image=edit_images,
+                    prompt=edit_prompt,
                     num_inference_steps=lcm_diffusion_setting.inference_steps,
                     guidance_scale=guidance_scale,
                     num_images_per_prompt=lcm_diffusion_setting.number_of_images,
+                    **edit_args,
                 ).images
 
         else:
