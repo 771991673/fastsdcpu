@@ -28,8 +28,10 @@ def get_sana_pipeline(
     memory-constrained CPU hosts, where the Gemma text encoder in
     float32 can exceed RAM and get the process OOM-killed.
     """
-    if torch_dtype is None:
-        dtype_name = os.environ.get("SANA_DTYPE", "float32").lower()
+    # SANA_DTYPE, when set, overrides the caller's dtype (the app passes
+    # float32 on CPU, which OOMs on memory-constrained hosts).
+    dtype_name = os.environ.get("SANA_DTYPE", "").lower()
+    if dtype_name:
         torch_dtype = {
             "float32": torch.float32,
             "fp32": torch.float32,
@@ -37,7 +39,9 @@ def get_sana_pipeline(
             "bf16": torch.bfloat16,
             "float16": torch.float16,
             "fp16": torch.float16,
-        }.get(dtype_name, torch.float32)
+        }.get(dtype_name, torch_dtype)
+    if torch_dtype is None:
+        torch_dtype = torch.float32
     print(f"Loading SANA pipeline - {model_id} ({torch_dtype})")
     # DiffusionPipeline picks SanaPipeline or SanaSprintPipeline from the
     # model_index.json file, so SANA checkpoints with either pipeline class
