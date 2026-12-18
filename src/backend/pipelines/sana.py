@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 import torch
@@ -18,11 +19,26 @@ def is_sana_sprint_model(model_id: str) -> bool:
 def get_sana_pipeline(
     model_id: str,
     use_local_model: bool = False,
-    torch_dtype: torch.dtype = torch.float32,
+    torch_dtype: torch.dtype | None = None,
     **pipeline_args,
 ) -> Any:
-    """Loads a SANA text to image pipeline for PyTorch (CPU/GPU)."""
-    print(f"Loading SANA pipeline - {model_id}")
+    """Loads a SANA text to image pipeline for PyTorch (CPU/GPU).
+
+    Defaults to float32; set SANA_DTYPE=bfloat16 (or float16) on
+    memory-constrained CPU hosts, where the Gemma text encoder in
+    float32 can exceed RAM and get the process OOM-killed.
+    """
+    if torch_dtype is None:
+        dtype_name = os.environ.get("SANA_DTYPE", "float32").lower()
+        torch_dtype = {
+            "float32": torch.float32,
+            "fp32": torch.float32,
+            "bfloat16": torch.bfloat16,
+            "bf16": torch.bfloat16,
+            "float16": torch.float16,
+            "fp16": torch.float16,
+        }.get(dtype_name, torch.float32)
+    print(f"Loading SANA pipeline - {model_id} ({torch_dtype})")
     # DiffusionPipeline picks SanaPipeline or SanaSprintPipeline from the
     # model_index.json file, so SANA checkpoints with either pipeline class
     # can be loaded without special casing the model name.
