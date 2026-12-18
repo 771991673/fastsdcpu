@@ -42,6 +42,8 @@ def get_sana_pipeline(
     # DiffusionPipeline picks SanaPipeline or SanaSprintPipeline from the
     # model_index.json file, so SANA checkpoints with either pipeline class
     # can be loaded without special casing the model name.
+    if os.environ.get("SANA_LOW_CPU_MEM") == "1":
+        pipeline_args.setdefault("low_cpu_mem_usage", True)
     pipeline = DiffusionPipeline.from_pretrained(
         model_id,
         torch_dtype=torch_dtype,
