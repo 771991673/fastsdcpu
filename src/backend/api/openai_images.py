@@ -627,6 +627,59 @@ async def generations(body: ImageGenerationRequest, request: Request):
     )
 
 
+
+_JOBS: dict = {}
+
+
+@app.post("/v1/jobs/generations", dependencies=[Depends(require_api_key)])
+async def create_generation_job(body: ImageGenerationRequest, request: Request):
+    """Start a generation in the background; poll GET /v1/jobs/{id}.
+
+    Use this behind tunnels/proxies with short request timeouts (e.g.
+    Cloudflare quick tunnels time out around 100s while CPU generation
+    takes minutes).
+    """
+    job_id = uuid.uuid4().hex
+    _JOBS[job_id] = {"id": job_id, "status": "running", "created": int(time())}
+    base_url = str(request.base_url)
+
+    def work():
+        try:
+            from types import SimpleNamespace
+
+            result = _run_generation(
+                request=SimpleNamespace(base_url=base_url),
+                prompt=body.prompt,
+                model=body.model,
+                count=body.n,
+                size=body.size,
+                response_format="b64_json",
+                quality=body.quality,
+                steps=body.steps,
+                guidance_scale=body.guidance_scale,
+                seed=body.seed,
+                init_image=None,
+                task_name="edit",
+            )
+            if isinstance(result, JSONResponse):
+                _JOBS[job_id].update(status="error", error=result.body.decode()[:500])
+            else:
+                _JOBS[job_id].update(status="done", result=result)
+        except Exception as exc:  # noqa: BLE001
+            _JOBS[job_id].update(status="error", error=str(exc))
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"id": job_id, "status": "running", "poll": f"/v1/jobs/{job_id}"}
+
+
+@app.get("/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
+async def get_generation_job(job_id: str):
+    job = _JOBS.get(job_id)
+    if job is None:
+        return _error(404, f"No job '{job_id}'.", code="job_not_found")
+    return job
+
+
 async def _edits(request: Request, task_override: Optional[str] = None):
     try:
         payload = await _read_edit_request(request)
