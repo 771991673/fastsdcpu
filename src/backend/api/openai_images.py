@@ -28,8 +28,9 @@ from time import time
 from typing import Optional
 
 import uvicorn
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Security
 from fastapi.exceptions import RequestValidationError
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -192,12 +193,23 @@ def _error(
     )
 
 
-def require_api_key(request: Request):
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="API key configured with the API_KEY environment variable",
+)
+
+
+def require_api_key(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+):
     expected = os.environ.get("API_KEY", "").strip()
     if not expected:
         return
-    header = request.headers.get("authorization", "")
-    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    token = credentials.credentials if credentials else ""
+    if not token:
+        header = request.headers.get("authorization", "")
+        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
     if token != expected:
         raise _AuthError()
 
@@ -688,4 +700,10 @@ def start_openai_server(port: int = 8000):
     )
     for url in _network_urls(port):
         print(f"Same-network access: {url}/docs")
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=port,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+    )
