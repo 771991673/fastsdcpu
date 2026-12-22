@@ -281,22 +281,65 @@ def white_to_alpha(image: Image.Image, tolerance: int = 28) -> Image.Image:
     return clean_background(image)
 
 
+GRADIENT_PRESETS = {
+    # style -> (top-left, bottom-right) diagonal gradient
+    "game": ((30, 27, 75), (124, 58, 237)),      # indigo -> violet
+    "app": ((30, 64, 175), (6, 182, 212)),       # blue -> cyan
+    "3d": ((8, 47, 73), (13, 148, 136)),         # deep sea -> teal
+    "pixel": ((49, 10, 101), (192, 38, 211)),    # purple -> magenta
+}
+
+
+def gradient_background(size: int, style: str = DEFAULT_STYLE) -> Image.Image:
+    """Diagonal gradient with a soft center glow, app-icon style."""
+    from PIL import ImageDraw, ImageFilter
+
+    top, bottom = GRADIENT_PRESETS.get(style, GRADIENT_PRESETS[DEFAULT_STYLE])
+    small = 64
+    base = Image.new("RGB", (small, small))
+    px = base.load()
+    for y in range(small):
+        for x in range(small):
+            t = (x + y) / (2 * (small - 1))
+            px[x, y] = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+    im = base.resize((size, size), Image.BICUBIC).convert("RGBA")
+    glow = Image.new("L", (size, size), 0)
+    d = ImageDraw.Draw(glow)
+    r = size * 0.55
+    cx, cy = size / 2, size * 0.42
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=90)
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=size * 0.18))
+    white = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    im = Image.composite(white, im, glow)
+    im.putalpha(255)
+    return im
+
+
 def finalize_icon(
     image: Image.Image,
-    transparent: bool = True,
+    transparent: bool = False,
     output_size: int = OUTPUT_SIZE,
+    background: str = "gradient",
+    style: str = DEFAULT_STYLE,
 ) -> Image.Image:
     """Upscale a generated icon with a cleaned background.
 
-    transparent=True returns alpha background; otherwise the cleaned
-    icon is composited on pure white, so shadows/corner artifacts
-    are removed either way.
+    background: "gradient" (default, app-icon look), "white", or
+    "transparent" (game assets). transparent=True is kept as a
+    backward-compatible alias for background="transparent".
     """
+    if transparent:
+        background = "transparent"
+    if background not in ("gradient", "white", "transparent"):
+        raise ValueError("background must be gradient, white, or transparent")
     im = clean_background(image.convert("RGBA"))
     if output_size and im.size != (output_size, output_size):
         im = im.resize((output_size, output_size), Image.LANCZOS)
-    if not transparent:
-        white = Image.new("RGBA", im.size, (255, 255, 255, 255))
-        white.alpha_composite(im)
-        im = white
-    return im
+    if background == "transparent":
+        return im
+    if background == "white":
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    else:
+        bg = gradient_background(im.size[0], style)
+    bg.alpha_composite(im)
+    return bg

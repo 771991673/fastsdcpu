@@ -108,8 +108,16 @@ class TestIconPostprocess(unittest.TestCase):
         self.assertEqual(out.getpixel((10, 10))[3], 0)
         self.assertEqual(out.getpixel((70, 100))[3], 255)
 
+    def test_finalize_gradient_default(self):
+        im = finalize_icon(self._sample(), output_size=512)
+        self.assertEqual(im.getpixel((10, 10))[3], 255)
+        self.assertNotEqual(im.getpixel((10, 10))[:3], (255, 255, 255))
+        self.assertNotEqual(
+            im.getpixel((10, 10))[:3], im.getpixel((500, 500))[:3]
+        )
+
     def test_finalize_opaque(self):
-        im = finalize_icon(self._sample(), transparent=False, output_size=512)
+        im = finalize_icon(self._sample(), background='white', output_size=512)
         self.assertEqual(im.size, (512, 512))
         self.assertEqual(im.getpixel((10, 10))[3], 255)
 

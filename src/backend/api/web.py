@@ -128,7 +128,8 @@ class IconRequest(BaseModel):
     )
     style: str = DEFAULT_STYLE  # game | app | 3d | pixel
     engine: str = DEFAULT_ENGINE  # openvino-turbo | openvino-lightning | civitai-lcm-lora
-    transparent: bool = True
+    background: str = "gradient"  # gradient | white | transparent
+    transparent: Optional[bool] = None  # legacy alias
     output_size: int = 1024
     steps: Optional[int] = None
     seed: Optional[int] = None
@@ -147,7 +148,7 @@ async def icon_presets():
     "/api/icon",
     description=(
         "Generate a game/app icon on CPU (512px few-step generation, "
-        "upscaled to output_size, optional transparent background). "
+        "upscaled to output_size, gradient background by default). "
         "Returns PNG base64 images."
     ),
     summary="Generate icon (CPU fast)",
@@ -163,6 +164,11 @@ async def generate_icon(request: IconRequest) -> StableDiffusionResponse:
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    if request.background not in ("gradient", "white", "transparent"):
+        raise HTTPException(
+            status_code=422,
+            detail="background must be gradient, white, or transparent",
+        )
     app_settings.settings.lcm_diffusion_setting = setting
     images = context.generate_text_to_image(app_settings.settings)
     if not images:
@@ -174,8 +180,10 @@ async def generate_icon(request: IconRequest) -> StableDiffusionResponse:
     icons = [
         finalize_icon(
             img,
-            transparent=request.transparent,
+            transparent=bool(request.transparent),
             output_size=request.output_size,
+            background=request.background,
+            style=request.style,
         )
         for img in images
     ]
