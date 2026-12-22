@@ -720,6 +720,8 @@ FastSD CPU supports basic API endpoints. Following API endpoints are available :
 - /api/config - Get configuration
 - /api/models - List all available models
 - /api/generate - Generate images (Text to image,image to image)
+- /api/icon - Generate a game/app icon on CPU (Icon/Asset Maker preset, Civitai 344835; see [docs/icon-maker.md](docs/icon-maker.md))
+- /api/icon/presets - List icon styles and engines
 
 To start FastAPI in webserver mode run:
 ``python src/app.py --api``
