@@ -28,23 +28,23 @@ from backend.models.lcmdiffusion_setting import LCMLora, LCMDiffusionSetting
 
 ICON_STYLES = {
     "game": (
-        "single game icon of a {subject}, centered, plain white background, "
+        "single game icon of a {subject}, centered, isolated on pure solid white background, "
         "cartoon style, game asset style, bold clean silhouette, vibrant "
-        "colors, soft studio lighting, no text"
+        "colors, soft studio lighting, no text, no shadow, no border, no frame, no vignette, no background elements"
     ),
     "app": (
-        "single app icon of a {subject}, centered, plain white background, "
+        "single app icon of a {subject}, centered, isolated on pure solid white background, "
         "flat vector style, rounded shapes, minimal, bold silhouette, "
-        "vibrant gradient colors, no text"
+        "vibrant gradient colors, no text, no shadow, no border, no frame, no vignette, no background elements"
     ),
     "3d": (
         "single 3d game asset icon of a {subject}, centered, plain white "
         "background, cute 3d render, clay style, soft shadows, "
-        "vibrant colors, no text"
+        "vibrant colors, no text, no shadow, no border, no frame, no vignette, no background elements"
     ),
     "pixel": (
         "single pixel art game icon of a {subject}, centered, plain white "
-        "background, 16-bit RPG item sprite, bold outline, no text"
+        "background, 16-bit RPG item sprite, bold outline, no text, no shadow, no border, no frame, no vignette, no background elements"
     ),
 }
 
@@ -181,16 +181,40 @@ def build_icon_setting(
     return setting
 
 
-def white_to_alpha(image: Image.Image, tolerance: int = 28) -> Image.Image:
-    """Flood-fill near-white from the borders into transparency.
+def _background_like(r: int, g: int, b: int) -> bool:
+    """True for near-white, shadow, or washed-out artifact pixels.
 
-    White details inside the icon (eyes, highlights) are preserved
-    because only border-connected near-white pixels are cleared.
+    Few-step models leave dirty backgrounds: grey shadows, corner
+    smudges, vignette-like stains. Those are low-saturation, while
+    icon subjects are usually vivid, so saturation separates them.
+    Very dark pixels are kept (outlines), however grey they are.
     """
+    hi = max(r, g, b)
+    lo = min(r, g, b)
+    if lo >= 205:
+        return True
+    if hi < 60:
+        return False
+    saturation = (hi - lo) / hi
+    return saturation <= 0.20
+
+
+def clean_background(image: Image.Image) -> Image.Image:
+    """Clear the border-connected background into transparency.
+
+    Flood-fills from the borders through background-like pixels
+    (near-white / low-saturation), so white details inside the icon
+    are preserved and dirty corner/shadow artifacts are removed,
+    not just pure white. A silver/grey subject touching the border
+    can lose edge pixels; icons are centered with margin by prompt.
+    """
+    from PIL import ImageFilter
+
     im = image.convert("RGBA")
     width, height = im.size
     px = im.load()
     seen = bytearray(width * height)
+    background = bytearray(width * height)
     queue = deque()
     for x in range(width):
         queue.append((x, 0))
@@ -198,14 +222,6 @@ def white_to_alpha(image: Image.Image, tolerance: int = 28) -> Image.Image:
     for y in range(height):
         queue.append((0, y))
         queue.append((width - 1, y))
-
-    def near_white(x: int, y: int) -> bool:
-        r, g, b, _ = px[x, y]
-        return (
-            r > 255 - tolerance
-            and g > 255 - tolerance
-            and b > 255 - tolerance
-        )
 
     while queue:
         x, y = queue.popleft()
@@ -215,17 +231,54 @@ def white_to_alpha(image: Image.Image, tolerance: int = 28) -> Image.Image:
         if seen[idx]:
             continue
         seen[idx] = 1
-        if not near_white(x, y):
-            continue
         r, g, b, _ = px[x, y]
-        alpha = (
-            max(0, int((255 - min(r, g, b)) / tolerance * 255))
-            if tolerance
-            else 0
-        )
-        px[x, y] = (r, g, b, alpha)
+        if not _background_like(r, g, b):
+            continue
+        background[idx] = 1
         queue.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)])
+
+    # Drop isolated opaque fragments (artifact outlines the flood
+    # could not eat): keep only the largest connected subject.
+    labels = bytearray(width * height)
+    largest = []
+    for start in range(width * height):
+        if background[start] or labels[start]:
+            continue
+        component = []
+        stack = [start]
+        labels[start] = 1
+        while stack:
+            idx = stack.pop()
+            component.append(idx)
+            x, y = idx % width, idx // width
+            for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if 0 <= nx < width and 0 <= ny < height:
+                    nidx = ny * width + nx
+                    if not background[nidx] and not labels[nidx]:
+                        labels[nidx] = 1
+                        stack.append(nidx)
+        if len(component) > len(largest):
+            largest = component
+    if largest:
+        keep = bytearray(width * height)
+        for idx in largest:
+            keep[idx] = 1
+        background = bytearray(
+            1 if (bg or not keep[i]) else 0
+            for i, bg in enumerate(background)
+        )
+
+    alpha = Image.new("L", (width, height), 255)
+    alpha.putdata([0 if bg else 255 for bg in background])
+    # Slight feather so the cut edge is not jagged.
+    alpha = alpha.filter(ImageFilter.GaussianBlur(radius=0.7))
+    im.putalpha(alpha)
     return im
+
+
+def white_to_alpha(image: Image.Image, tolerance: int = 28) -> Image.Image:
+    """Backward-compatible alias for clean_background."""
+    return clean_background(image)
 
 
 def finalize_icon(
@@ -233,10 +286,17 @@ def finalize_icon(
     transparent: bool = True,
     output_size: int = OUTPUT_SIZE,
 ) -> Image.Image:
-    """Upscale a generated icon and optionally make the background alpha."""
-    im = image.convert("RGBA")
+    """Upscale a generated icon with a cleaned background.
+
+    transparent=True returns alpha background; otherwise the cleaned
+    icon is composited on pure white, so shadows/corner artifacts
+    are removed either way.
+    """
+    im = clean_background(image.convert("RGBA"))
     if output_size and im.size != (output_size, output_size):
         im = im.resize((output_size, output_size), Image.LANCZOS)
-    if transparent:
-        im = white_to_alpha(im)
+    if not transparent:
+        white = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        white.alpha_composite(im)
+        im = white
     return im

@@ -1,1 +1,40 @@
-{"default_style":"game","engines":{"civitai-lcm-lora":{"base_model_id":"models/SDXLFaetastic_v24.safetensors","description":"Original IconMaker checkpoint (Faetastic v24 safetensors) + xl_more_art LoRA in LCM-LoRA mode; slower PyTorch path, closest to the Civitai flow. See docs/icon-maker.md.","guidance_scale":1.5,"lcm_lora_id":"latent-consistency/lcm-lora-sdxl","lora_path":"lora_models/xl_more_art-full_v1.safetensors","lora_weight":0.5,"size":512,"steps":6,"use_tiny_auto_encoder":true},"openvino-lightning":{"description":"SDXL-Lightning 2-step OpenVINO int8 + TAESDXL, 512px","guidance_scale":1.0,"openvino_model_id":"rupeshs/SDXL-Lightning-2steps-openvino-int8","size":512,"steps":2,"use_tiny_auto_encoder":true},"openvino-turbo":{"description":"Fastest CPU path: SDXL Turbo OpenVINO int8 + TAESDXL, 512px, 2 steps","guidance_scale":1.0,"openvino_model_id":"rupeshs/sdxl-turbo-openvino-int8","size":512,"steps":2,"use_tiny_auto_encoder":true}},"negative_prompt":"blurry, deformed, multiple objects, text, watermark, busy background, photo, realistic","source":"Icon/Asset Maker - ComfyUI Flow by theally, Civitai model 344835 (credit required)","styles":{"3d":"single 3d game asset icon of a {subject}, centered, plain white background, cute 3d render, clay style, soft shadows, vibrant colors, no text","app":"single app icon of a {subject}, centered, plain white background, flat vector style, rounded shapes, minimal, bold silhouette, vibrant gradient colors, no text","game":"single game icon of a {subject}, centered, plain white background, cartoon style, game asset style, bold clean silhouette, vibrant colors, soft studio lighting, no text","pixel":"single pixel art game icon of a {subject}, centered, plain white background, 16-bit RPG item sprite, bold outline, no text"}}
+{
+  "default_style": "game",
+  "engines": {
+    "civitai-lcm-lora": {
+      "base_model_id": "models/SDXLFaetastic_v24.safetensors",
+      "description": "Original IconMaker checkpoint (Faetastic v24 safetensors) + xl_more_art LoRA in LCM-LoRA mode; slower PyTorch path, closest to the Civitai flow. See docs/icon-maker.md.",
+      "guidance_scale": 1.5,
+      "lcm_lora_id": "latent-consistency/lcm-lora-sdxl",
+      "lora_path": "lora_models/xl_more_art-full_v1.safetensors",
+      "lora_weight": 0.5,
+      "size": 512,
+      "steps": 6,
+      "use_tiny_auto_encoder": true
+    },
+    "openvino-lightning": {
+      "description": "SDXL-Lightning 2-step OpenVINO int8 + TAESDXL, 512px",
+      "guidance_scale": 1.0,
+      "openvino_model_id": "rupeshs/SDXL-Lightning-2steps-openvino-int8",
+      "size": 512,
+      "steps": 2,
+      "use_tiny_auto_encoder": true
+    },
+    "openvino-turbo": {
+      "description": "Fastest CPU path: SDXL Turbo OpenVINO int8 + TAESDXL, 512px, 2 steps",
+      "guidance_scale": 1.0,
+      "openvino_model_id": "rupeshs/sdxl-turbo-openvino-int8",
+      "size": 512,
+      "steps": 2,
+      "use_tiny_auto_encoder": true
+    }
+  },
+  "negative_prompt": "blurry, deformed, multiple objects, text, watermark, busy background, photo, realistic",
+  "source": "Icon/Asset Maker - ComfyUI Flow by theally, Civitai model 344835 (credit required)",
+  "styles": {
+    "3d": "single 3d game asset icon of a {subject}, centered, isolated on pure solid white background, cute 3d render, clay style, soft shadows, vibrant colors, no text, no shadow, no border, no frame, no vignette, no background elements",
+    "app": "single app icon of a {subject}, centered, isolated on pure solid white background, flat vector style, rounded shapes, minimal, bold silhouette, vibrant gradient colors, no text, no shadow, no border, no frame, no vignette, no background elements",
+    "game": "single game icon of a {subject}, centered, isolated on pure solid white background, cartoon style, game asset style, bold clean silhouette, vibrant colors, soft studio lighting, no text, no shadow, no border, no frame, no vignette, no background elements",
+    "pixel": "single pixel art game icon of a {subject}, centered, isolated on pure solid white background, 16-bit RPG item sprite, bold outline, no text, no shadow, no border, no frame, no vignette, no background elements"
+  }
+}

@@ -26,7 +26,8 @@ class TestIconPrompt(unittest.TestCase):
     def test_game_prompt(self):
         prompt = build_icon_prompt("magic sword")
         self.assertIn("single game icon of a magic sword", prompt)
-        self.assertIn("plain white background", prompt)
+        self.assertIn("pure solid white background", prompt)
+        self.assertIn("no shadow", prompt)
 
     def test_styles(self):
         for style in ("game", "app", "3d", "pixel"):
@@ -98,6 +99,14 @@ class TestIconPostprocess(unittest.TestCase):
         im = finalize_icon(self._sample(), transparent=True, output_size=1024)
         self.assertEqual(im.size, (1024, 1024))
         self.assertEqual(im.getpixel((10, 10))[3], 0)
+
+    def test_dirty_corner_artifact_removed(self):
+        im = self._sample()
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, 0, 45, 45], fill=(95, 120, 125, 255))  # grey-teal smudge
+        out = white_to_alpha(im)
+        self.assertEqual(out.getpixel((10, 10))[3], 0)
+        self.assertEqual(out.getpixel((70, 100))[3], 255)
 
     def test_finalize_opaque(self):
         im = finalize_icon(self._sample(), transparent=False, output_size=512)
