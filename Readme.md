@@ -16,6 +16,7 @@ The following interfaces are available :
 🚀 Using **OpenVINO(SDXS-512-0.9)**, it took **0.82 seconds** (**820 milliseconds**) to create a single 512x512 image on a **Core i7-12700**.
 
 ## 📰 News
+- **2026-12-26** - Added OpenAI-compatible Iris 3B image generation API
 - **2026-12-12** - Added Qwen 2.1 Image DMD2 2 steps support and multiple image input edit 
 - **2026-10-31** - Added Fibo 2.0 Edit Turbo support (OpenVINO, INT4), instruction based image editing (4 steps)
 - **2026-10-25** - Added FLUX.3 Image Klein support (OpenVINO, INT4), text-to-image and image editing (2 to 4 steps)
@@ -55,6 +56,7 @@ The following interfaces are available :
 - [API&nbsp;Support](#apisupport)
 - [OpenAI-compatible FLUX API](#openai-flux-api)
 - [OpenAI-compatible SANA API](#openai-sana-api)
+- [OpenAI-compatible Iris 3B API](#openai-iris-api)
 - [GGUF support (Flux)](#gguf-support)
 - [AI PC Support - OpenVINO](#ai-pc-support)
 - [MCP Server Support](#mcpsupport)
@@ -989,6 +991,74 @@ docker compose -f docker-compose.sana-api.yml up --build -d
 ```
 
 Or use `./setup-sana-api.sh docker` / `setup-sana-api.bat docker`. Stop it with `docker compose -f docker-compose.sana-api.yml down`.
+
+<a id="openai-iris-api"></a>
+
+## OpenAI-compatible Iris 3B API (Windows, Linux, macOS)
+
+A single command installs everything (uv, Python 3.11, PyTorch, OpenVINO, and the dependencies) and starts an OpenAI-compatible Iris-3B Turbo API on `0.0.0.0:8000`. The model is downloaded on the first image request or warm-up. Interactive docs are at <http://localhost:8000/docs>.
+
+Iris generates 1024 x 1024 images only, in 1 to 4 steps (4 by default). It is text to image only: edits, restoration, and colorization are not supported. Peak RAM is about 8.4 GB.
+
+Windows - double-click `setup-iris-api.bat`, or run:
+
+```powershell
+.\setup-iris-api.bat
+```
+
+Linux / macOS:
+
+```bash
+chmod +x setup-iris-api.sh
+./setup-iris-api.sh
+```
+
+The setup is idempotent. Later runs reuse `env/` and only start the server. Use `setup-iris-api.bat install` or `./setup-iris-api.sh install` to install without starting.
+
+You can also start the API directly after the environment exists:
+
+```bash
+python src/app.py --iris-api --iris_model_id rupeshs/iris-3b-int8-ov --port 8000
+```
+
+### Use it from other devices on the same network
+
+The API binds to `0.0.0.0`, and the startup output prints a `Network docs` URL such as `http://192.168.1.20:8000/docs`. Open that URL from a phone or another computer on the same Wi-Fi/LAN.
+
+- Windows - if the page does not load, allow **Python** (or port `8000`) through Windows Defender Firewall for private networks.
+- Linux - open the port if a firewall is enabled, for example `sudo ufw allow 8000/tcp`.
+- macOS - allow incoming connections for Python when prompted.
+
+### Configure it like OpenAI
+
+Base URL: `http://<server-ip>:8000/v1`. The API key can be any value unless `API_KEY` is set.
+
+```bash
+curl http://192.168.1.20:8000/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{"model":"iris-3b","prompt":"a red fox in snow","size":"1024x1024","steps":4}'
+```
+
+`dall-e-2`, `dall-e-3`, and `gpt-image-1` are accepted as model names and run on `rupeshs/iris-3b-int8-ov`. Guidance scale has no effect. Omit `steps` and set `quality` instead if you prefer: `standard` or `low` is 2 steps, `medium` is 3, `hd` or `high` is 4.
+
+| Variable | Default |
+| --- | --- |
+| `IRIS_MODEL_ID` | `rupeshs/iris-3b-int8-ov` |
+| `IRIS_API_PORT` | `8000` |
+| `IRIS_STEPS` | `4` |
+| `IRIS_WARMUP` | `1` |
+| `IRIS_LOW_MEMORY` | `1` |
+| `API_KEY` | empty (no auth) |
+
+The setup scripts accept `IRIS_MODEL_ID`, `IRIS_API_PORT`, `IRIS_STEPS`, `IRIS_WARMUP`, `IRIS_LOW_MEMORY`, `API_KEY`, and `HF_TOKEN` as environment variables. `IRIS_LOW_MEMORY=1` keeps only one of the two Iris models in RAM at a time, which is the safer default on CPU hosts.
+
+### Docker (same command on every OS)
+
+```bash
+docker compose -f docker-compose.iris-api.yml up --build -d
+```
+
+Or use `./setup-iris-api.sh docker` / `setup-iris-api.bat docker`. Stop it with `docker compose -f docker-compose.iris-api.yml down`.
 
 <a id="gguf-support"></a>
 

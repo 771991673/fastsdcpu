@@ -52,12 +52,17 @@ group.add_argument(
 group.add_argument(
     "--openai-api",
     action="store_true",
-    help="Start OpenAI-compatible image API (FLUX or SANA if SANA_MODEL_ID is set)",
+    help="Start OpenAI-compatible image API (FLUX, or SANA/Iris if those model env vars are set)",
 )
 group.add_argument(
     "--sana-api",
     action="store_true",
     help="Start OpenAI-compatible SANA image API (PyTorch, CPU/CUDA/MPS)",
+)
+group.add_argument(
+    "--iris-api",
+    action="store_true",
+    help="Start OpenAI-compatible Iris-3B image API (OpenVINO, 1024x1024)",
 )
 group.add_argument(
     "-m",
@@ -102,6 +107,15 @@ parser.add_argument(
     help=(
         "SANA model ID used by --sana-api "
         "(default: SANA_MODEL_ID or Sana_Sprint_0.6B_1024px_diffusers)"
+    ),
+    default=None,
+)
+parser.add_argument(
+    "--iris_model_id",
+    type=str,
+    help=(
+        "Iris OpenVINO model ID used by --iris-api "
+        "(default: IRIS_MODEL_ID or rupeshs/iris-3b-int8-ov)"
     ),
     default=None,
 )
@@ -363,6 +377,18 @@ elif args.sana_api:
         or os.environ.get("SANA_MODEL_ID")
         or "Efficient-Large-Model/Sana_Sprint_0.6B_1024px_diffusers"
     )
+    from backend.api.openai_images import start_openai_server
+
+    start_openai_server(args.port)
+elif args.iris_api:
+    import os
+
+    os.environ["IRIS_MODEL_ID"] = (
+        args.iris_model_id
+        or os.environ.get("IRIS_MODEL_ID")
+        or "rupeshs/iris-3b-int8-ov"
+    )
+    os.environ.setdefault("IRIS_LOW_MEMORY", "1")
     from backend.api.openai_images import start_openai_server
 
     start_openai_server(args.port)

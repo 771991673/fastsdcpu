@@ -1,7 +1,9 @@
-"""OpenAI-compatible image API for SANA (PyTorch) and FLUX.2-klein (OpenVINO).
+"""OpenAI-compatible image API for SANA (PyTorch), Iris-3B, and FLUX.2-klein (OpenVINO).
 
 The backend is selected with environment variables:
 
+- ``IRIS_MODEL_ID`` (or ``IMAGE_API_MODEL`` containing "iris") serves Iris-3B
+  Turbo through OpenVINO. Iris is text-to-image only and generates 1024x1024.
 - ``SANA_MODEL_ID`` (or ``IMAGE_API_MODEL`` containing "sana") serves a SANA
   checkpoint through PyTorch on CPU, CUDA, or Apple MPS.
 - Otherwise the FLUX.2-klein OpenVINO backend is used, which keeps the
@@ -15,6 +17,7 @@ Endpoints follow the OpenAI Images API:
 
 Photo restoration and colorization use the same response shape. They are
 available as ``task`` on the edits endpoint and as dedicated routes.
+Iris-3B serves generation only; edit routes return an error.
 """
 
 import os
@@ -48,10 +51,40 @@ from paths import FastStableDiffusionPaths
 
 _requested_model = os.environ.get("IMAGE_API_MODEL", "").strip()
 SANA_MODEL_ID = os.environ.get("SANA_MODEL_ID", "").strip()
-USE_SANA = bool(SANA_MODEL_ID) or "sana" in _requested_model.lower()
-BACKEND_NAME = "SANA" if USE_SANA else "FLUX.2-klein"
+IRIS_MODEL_ID = os.environ.get("IRIS_MODEL_ID", "").strip()
+USE_IRIS = bool(IRIS_MODEL_ID) or "iris" in _requested_model.lower()
+USE_SANA = (not USE_IRIS) and (
+    bool(SANA_MODEL_ID) or "sana" in _requested_model.lower()
+)
+if USE_IRIS:
+    BACKEND_NAME = "Iris-3B"
+elif USE_SANA:
+    BACKEND_NAME = "SANA"
+else:
+    BACKEND_NAME = "FLUX.2-klein"
 
-if USE_SANA:
+if USE_IRIS:
+    HUB_MODEL_ID = (
+        IRIS_MODEL_ID
+        or _requested_model
+        or "rupeshs/iris-3b-int8-ov"
+    )
+    MODEL_ID = os.environ.get("IMAGE_API_MODEL_NAME", "iris-3b")
+    MIN_STEPS = 1
+    MAX_STEPS = 4
+    DEFAULT_STEPS = max(
+        MIN_STEPS, min(MAX_STEPS, int(os.environ.get("IRIS_STEPS", "4")))
+    )
+    DEFAULT_GUIDANCE_SCALE = 1.0
+    MODEL_ALIASES = {
+        MODEL_ID,
+        HUB_MODEL_ID,
+        "iris",
+        "iris-3b",
+        "iris-3b-turbo",
+        "iris-3b-int8",
+    }
+elif USE_SANA:
     HUB_MODEL_ID = (
         SANA_MODEL_ID
         or _requested_model
@@ -93,7 +126,7 @@ else:
 
 MODEL_ALIASES |= {"dall-e-2", "dall-e-3", "gpt-image-1"}
 MAX_IMAGES = 4
-MIN_SIDE = 256
+MIN_SIDE = 1024 if USE_IRIS else 256
 MAX_SIDE = 1024
 
 RESTORE_PROMPT = default_edit_prompts["restore_old_photo"]["prompt"]
@@ -126,10 +159,11 @@ def _clear_empty_tokens() -> None:
 def _warmup() -> None:
     global _model_loaded, _load_error
     try:
+        side = 1024 if USE_IRIS else 512
         _generate_images(
             prompt="warmup",
-            width=512,
-            height=512,
+            width=side,
+            height=side,
             steps=DEFAULT_STEPS,
             guidance_scale=DEFAULT_GUIDANCE_SCALE,
             seed=0,
@@ -148,7 +182,13 @@ def _warmup() -> None:
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _clear_empty_tokens()
-    warmup = os.environ.get("SANA_WARMUP" if USE_SANA else "FLUX_WARMUP", "1")
+    if USE_IRIS:
+        warmup_name = "IRIS_WARMUP"
+    elif USE_SANA:
+        warmup_name = "SANA_WARMUP"
+    else:
+        warmup_name = "FLUX_WARMUP"
+    warmup = os.environ.get(warmup_name, "1")
     if warmup != "0":
         threading.Thread(target=_warmup, name="image-api-warmup", daemon=True).start()
     yield
@@ -157,8 +197,9 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(
     title=f"FastSD CPU {BACKEND_NAME}",
     description=(
-        "OpenAI-compatible image generation and editing with "
-        f"{BACKEND_NAME} ({MIN_STEPS} to {MAX_STEPS} steps)."
+        "OpenAI-compatible image generation"
+        + ("" if USE_IRIS else " and editing")
+        + f" with {BACKEND_NAME} ({MIN_STEPS} to {MAX_STEPS} steps)."
     ),
     version=APP_VERSION,
     lifespan=_lifespan,
@@ -277,6 +318,11 @@ def _parse_size(size: str) -> tuple[int, int]:
         height = int(height_text)
     except (AttributeError, ValueError):
         raise ValueError("size must look like 1024x1024") from None
+
+    if USE_IRIS:
+        if (width, height) != (1024, 1024):
+            raise ValueError("Iris-3B only supports size 1024x1024")
+        return 1024, 1024
 
     def fit(value: int) -> int:
         value = max(MIN_SIDE, min(MAX_SIDE, value))
@@ -448,6 +494,12 @@ def _run_generation(
 
     if init_image is None:
         diffusion_task = DiffusionTask.text_to_image.value
+    elif USE_IRIS:
+        return _error(
+            400,
+            "Iris-3B only supports text to image generation",
+            param="image",
+        )
     elif USE_SANA:
         # SANA Sprint uses the image to image pipeline for edit requests.
         diffusion_task = DiffusionTask.image_to_image.value
@@ -547,9 +599,15 @@ async def _read_edit_request(request: Request) -> dict:
 
 @app.get("/health")
 async def health():
+    if USE_IRIS:
+        backend = "iris"
+    elif USE_SANA:
+        backend = "sana"
+    else:
+        backend = "flux"
     payload = {
         "status": "ok",
-        "backend": "sana" if USE_SANA else "flux",
+        "backend": backend,
         "model": MODEL_ID,
         "hub_model": HUB_MODEL_ID,
         "device": DEVICE,
@@ -558,24 +616,33 @@ async def health():
         "steps": [MIN_STEPS, MAX_STEPS],
         "default_steps": DEFAULT_STEPS,
         "default_guidance_scale": DEFAULT_GUIDANCE_SCALE,
-        "tasks": list(TASK_PROMPTS),
+        "tasks": ["text_to_image"] if USE_IRIS else list(TASK_PROMPTS),
     }
     if not USE_SANA:
         payload["openvino_model"] = HUB_MODEL_ID
+    if USE_IRIS:
+        payload["size"] = "1024x1024"
+        payload["low_memory"] = os.environ.get("IRIS_LOW_MEMORY", "").strip() == "1"
     return payload
 
 
 @app.get("/")
 async def root():
-    return {
+    payload = {
         "message": f"FastSD CPU {BACKEND_NAME} OpenAI-compatible image API",
         "docs": "/docs",
         "models": "/v1/models",
         "generations": "/v1/images/generations",
-        "edits": "/v1/images/edits",
-        "restorations": "/v1/images/restorations",
-        "colorizations": "/v1/images/colorizations",
     }
+    if not USE_IRIS:
+        payload.update(
+            {
+                "edits": "/v1/images/edits",
+                "restorations": "/v1/images/restorations",
+                "colorizations": "/v1/images/colorizations",
+            }
+        )
+    return payload
 
 
 @app.get("/v1/models", dependencies=[Depends(require_api_key)])
@@ -681,6 +748,12 @@ async def get_generation_job(job_id: str):
 
 
 async def _edits(request: Request, task_override: Optional[str] = None):
+    if USE_IRIS:
+        return _error(
+            400,
+            "Iris-3B only supports text to image generation",
+            param="image",
+        )
     try:
         payload = await _read_edit_request(request)
     except ValueError as exc:

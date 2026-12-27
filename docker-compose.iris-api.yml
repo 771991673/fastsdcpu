@@ -1,0 +1,38 @@
+# Iris-3B Turbo OpenVINO image API (OpenAI-compatible).
+# Needs about 8.4 GB of RAM. The first start downloads the 6.9 GB model into hf_cache.
+services:
+  iris-api:
+    build: .
+    image: fastsdcpu-iris-api
+    container_name: fastsdcpu-iris-api
+    ports:
+      - "${IRIS_API_PORT:-8000}:8000"
+    environment:
+      DEVICE: ${DEVICE:-CPU}
+      HF_HOME: /data/huggingface
+      HUGGINGFACE_HUB_CACHE: /data/huggingface/hub
+      TRANSFORMERS_CACHE: /data/huggingface/transformers
+      HF_DATASETS_CACHE: /data/huggingface/datasets
+      HF_TOKEN: ${HF_TOKEN:-}
+      API_KEY: ${API_KEY:-}
+      IRIS_MODEL_ID: ${IRIS_MODEL_ID:-rupeshs/iris-3b-int8-ov}
+      IRIS_STEPS: ${IRIS_STEPS:-4}
+      IRIS_WARMUP: ${IRIS_WARMUP:-1}
+      IRIS_LOW_MEMORY: ${IRIS_LOW_MEMORY:-1}
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - iris_hf_cache:/data/huggingface
+      - iris_results:/app/results
+    shm_size: "2gb"
+    restart: unless-stopped
+    command: ["python", "src/app.py", "--iris-api", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+volumes:
+  iris_hf_cache:
+  iris_results:

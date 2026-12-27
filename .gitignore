@@ -2,6 +2,7 @@ env
 env_old
 .env.flux
 .env.sana
+.env.iris
 *.bak
 *.pyc
 __pycache__

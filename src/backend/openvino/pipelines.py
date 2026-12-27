@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Any
 
@@ -127,11 +128,15 @@ def get_iris_pipeline(
     model_id: str,
     use_local_model: bool = False,
 ) -> OVIrisTurboPipeline:
+    # low_memory keeps only one of the two IRs compiled at a time (~7 GB peak
+    # instead of ~14 GB). The Iris API turns this on by default.
+    low_memory = os.environ.get("IRIS_LOW_MEMORY", "").strip() == "1"
     pipeline = OVIrisTurboPipeline.from_pretrained(
         model_id,
         local_files_only=use_local_model,
         ov_config={"CACHE_DIR": ""},
         device=DEVICE.upper(),
+        low_memory=low_memory,
     )
     return pipeline
 
