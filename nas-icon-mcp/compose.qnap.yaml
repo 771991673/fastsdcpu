@@ -1,0 +1,29 @@
+services:
+  nas-icon-mcp:
+    build:
+      context: "/share/Container/nas-icon-mcp-src"
+      dockerfile: "nas-icon-mcp/Dockerfile"
+    image: "nas-icon-mcp:flux3-klein-exp"
+    container_name: "nas-icon-mcp"
+    restart: "unless-stopped"
+    environment:
+      DEVICE: "GPU"
+      ALLOW_CPU_FALLBACK: "1"
+      MODEL_ID: "rupeshs/flux3-image-klein-int4-ov"
+      STEPS: "2"
+      SIZE: "512"
+      HF_HOME: "/data/hf"
+      RESULTS_DIR: "/data/results"
+      PUBLIC_BASE_URL: "http://10.156.1.228:8010"
+    ports:
+      - "10.156.1.228:8010:8010"
+    devices:
+      - "/dev/dri/renderD128:/dev/dri/renderD128"
+    volumes:
+      # DataVol1 Container share only. NEVER the full SSD volume.
+      - "/share/Container/nas-icon-mcp-data:/data"
+    # Protect QTS + Peach: container OOM-kills itself, not the NAS.
+    # NAS verified 20GB RAM (19 usable) 2026-12-31: 12g cap protects QTS+Peach.
+    mem_limit: "12g"
+    memswap_limit: "14g"
+    cpus: "3.5"

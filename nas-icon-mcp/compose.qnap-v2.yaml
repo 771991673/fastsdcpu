@@ -1,0 +1,43 @@
+services:
+  nas-icon-mcp:
+    image: "python:3.11-slim-bookworm"
+    container_name: "nas-icon-mcp"
+    restart: "unless-stopped"
+    environment:
+      DEVICE: "GPU"
+      ALLOW_CPU_FALLBACK: "1"
+      MODEL_ID: "rupeshs/flux3-image-klein-int4-ov"
+      STEPS: "2"
+      SIZE: "512"
+      HF_HOME: "/data/hf"
+      RESULTS_DIR: "/data/results"
+      FASTSD_SRC: "/app/src"
+      PUBLIC_BASE_URL: "http://10.156.1.228:8010"
+      PYTHONUNBUFFERED: "1"
+      PIP_CACHE_DIR: "/data/pip-cache"
+    ports:
+      - "10.156.1.228:8010:8010"
+    devices:
+      - "/dev/dri/renderD128:/dev/dri/renderD128"
+    volumes:
+      - "/share/Container/nas-icon-mcp-data:/data"
+    command:
+      - "sh"
+      - "-c"
+      - |
+        echo "=== nas-icon-mcp bootstrap v2 (bookworm, no curl) ==="
+        mkdir -p /data/hf /data/results /data/pip-cache /app
+        echo "--- fetch source tarball via python urllib ---"
+        python3 -c "import urllib.request; urllib.request.urlretrieve('http://10.156.1.204:8899/nas-icon-mcp-src.tar.gz','/tmp/src.tar.gz'); print('tarball fetched')"
+        python3 -m tarfile -e /tmp/src.tar.gz /app
+        mkdir -p /app/src/backend/openvino
+        touch /app/src/__init__.py /app/src/backend/__init__.py /app/src/backend/openvino/__init__.py
+        cp /app/nas-icon-mcp/server.py /app/server.py
+        echo "--- apt: bookworm main intel-opencl-icd 22.43 Gen9.5 (non-fatal) ---"
+        if apt-get update && apt-get install -y --no-install-recommends intel-opencl-icd ocl-icd-libopencl1 clinfo libgl1 libglib2.0-0; then echo "OpenCL runtime installed"; else echo "WARN: OpenCL apt install failed, continuing CPU fallback"; fi
+        rm -rf /var/lib/apt/lists/*
+        echo "--- pip install (cached in /data) ---"
+        pip install -r /app/nas-icon-mcp/requirements.txt || pip install -r /app/nas-icon-mcp/requirements.txt
+        chmod +x /app/nas-icon-mcp/entrypoint.sh
+        echo "=== starting server ==="
+        exec /app/nas-icon-mcp/entrypoint.sh python /app/server.py
