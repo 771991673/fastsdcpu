@@ -1,0 +1,40 @@
+# Generic Intel N100 / plain-Docker compose for nas-icon-mcp.
+# Not QNAP-specific: no hardcoded host IP or NAS volume.
+# Copy .env.example values into .env (HF_TOKEN etc.), never commit .env.
+# Prereqs: /dev/dri/renderD128 present, runtime user in render group
+# (or entrypoint prepares permissions), 16GB+ RAM recommended.
+services:
+  nas-icon-mcp:
+    build:
+      # Context is the fastsdcpu repo root (Dockerfile copies src/ pipeline).
+      context: ..
+      dockerfile: nas-icon-mcp/Dockerfile
+    image: "nas-icon-mcp:latest"
+    container_name: "nas-icon-mcp"
+    restart: "unless-stopped"
+    environment:
+      DEVICE: "${DEVICE:-GPU}"
+      ALLOW_CPU_FALLBACK: "${ALLOW_CPU_FALLBACK:-1}"
+      MODEL_ID: "${MODEL_ID:-rupeshs/flux3-image-klein-int4-ov}"
+      STEPS: "${STEPS:-2}"
+      SIZE: "${SIZE:-512}"
+      HF_HOME: "/data/hf"
+      RESULTS_DIR: "/data/results"
+      FASTSD_SRC: "/app/src"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://127.0.0.1:8010}"
+      PYTHONUNBUFFERED: "1"
+      PIP_CACHE_DIR: "/data/pip-cache"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:8010:8010"
+    devices:
+      - "/dev/dri/renderD128:/dev/dri/renderD128"
+    group_add:
+      - "${RENDER_GID:-render}"
+    volumes:
+      - "${DATA_DIR:-./data}:/data"
+    # Valid on plain Docker; QNAP validator rejects these in YAML
+    # (use Container Station Advanced Settings there instead).
+    mem_limit: "${MEM_LIMIT:-12g}"
+    memswap_limit: "${MEMSWAP_LIMIT:-14g}"
+    cpus: "${CPUS:-3.5}"
